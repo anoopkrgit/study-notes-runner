@@ -59,9 +59,13 @@ def main(
     if doctor:
         sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet, reconfigure))
 
-    if not setup_check.check_claude_installed():
-        setup_check.print_install_instructions()
+    if not setup_check.ensure_claude_installed():
         sys.exit(1)
+
+    # Poppler/LibreOffice are only needed for a real generation (diagrams +
+    # PDF proofreading), so skip the install attempt on a --dry-run.
+    if not dry_run:
+        setup_check.ensure_external_tools()
 
     try:
         authenticated = setup_check.check_claude_authenticated()

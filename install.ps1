@@ -76,6 +76,24 @@ function Ensure-Git {
     return $false
 }
 
+# Best-effort install of the runtime tools the pipeline shells out to. Unlike
+# git/Python these aren't needed for `pip install` itself, so a failure here
+# only warns -- the runner also re-checks and re-attempts these at run time.
+function Ensure-Tools {
+    $tools = @(
+        @{ Cmd = 'claude';    Id = 'Anthropic.ClaudeCode';               Label = 'Claude Code CLI' },
+        @{ Cmd = 'pdftoppm';  Id = 'oschwartz10612.Poppler';            Label = 'Poppler' },
+        @{ Cmd = 'soffice';   Id = 'TheDocumentFoundation.LibreOffice'; Label = 'LibreOffice' }
+    )
+    foreach ($t in $tools) {
+        if (Test-Cmd $t.Cmd) { Log "$($t.Label) found: $((Get-Command $t.Cmd).Source)"; continue }
+        Log "$($t.Label) not found; attempting install via winget..."
+        if (-not (Install-WithWinget $t.Id)) {
+            Err "Could not auto-install $($t.Label) (winget id: $($t.Id)). Install it manually before a real run."
+        }
+    }
+}
+
 function Ensure-Python {
     $py = Find-Python
     if ($py) { Log "Python found: $py"; return $py }
@@ -97,6 +115,8 @@ if (-not (Ensure-Git)) { exit 1 }
 $PythonBin = Ensure-Python
 if (-not $PythonBin) { exit 1 }
 
+Ensure-Tools
+
 if (Test-Cmd 'pipx') {
     Log 'Installing with pipx (recommended -- isolated from other Python projects)...'
     pipx install --python "$PythonBin" $RepoUrl
@@ -106,5 +126,7 @@ if (Test-Cmd 'pipx') {
     & "$PythonBin" -m pip install --user $RepoUrl
 }
 
-Log 'Done. Verify with: study-notes-runner --dry-run'
-Log 'You also need LibreOffice (soffice) and Poppler (pdftoppm) on PATH for diagram/PDF steps -- see study-notes-automation setup-guide.md.'
+Log 'Done. Open a NEW terminal (so freshly-installed tools land on PATH), then:'
+Log '  claude login                 # if not already authenticated'
+Log '  study-notes-runner --dry-run # verify, then run for real with --target-dir'
+Log 'If pdftoppm/soffice still are not found after restarting, add their install dirs to PATH -- see study-notes-automation setup-guide.md.'

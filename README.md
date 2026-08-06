@@ -8,11 +8,14 @@ Claude Code agent.
 
 - WSL, Linux, macOS, **or native Windows**. The underlying pipeline is
   cross-platform (its skill-sync locking uses `msvcrt` on Windows and `fcntl`
-  elsewhere). On native Windows you additionally need **LibreOffice**
-  (`soffice`) and **Poppler** (`pdftoppm`) on PATH for the diagram/PDF steps —
-  `winget install TheDocumentFoundation.LibreOffice` and
-  `winget install oschwartz10612.Poppler` (see study-notes-automation's
-  `docs/setup-guide.md`).
+  elsewhere).
+- The `claude` CLI plus **LibreOffice** (`soffice`) and **Poppler**
+  (`pdftoppm`, for the diagram/PDF steps) — **the runner auto-installs all
+  three** via the OS package manager (`winget` on Windows, `apt`/`dnf`/`brew`
+  elsewhere) if they're missing. On Windows a freshly installed tool isn't on
+  PATH until you open a new terminal, so the first run may ask you to restart
+  and re-run. The Claude *desktop app* does **not** count — it's a different
+  product and doesn't put `claude` on PATH.
 - Python 3.10+ and git — both needed to `pip install` this package at all
   (git to resolve the `study-notes-automation` dependency, Python 3.10 for
   language features this code and its dependency use). `install.sh`

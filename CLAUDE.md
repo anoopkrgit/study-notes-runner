@@ -15,8 +15,10 @@ four things before handing off to the real logic:
 2. Pre-flight checks (`setup_check.py`): is `git` on PATH, is the `claude`
    CLI on PATH, and is it authenticated (`claude auth status` → parses the
    `loggedIn` JSON field — exit code alone isn't reliable). Prompts to run
-   `claude login` if not. (Runs on WSL/Linux/macOS/native Windows — see
-   "Platform support" below.)
+   `claude login` if not. Missing tools (git, the `claude` CLI, and the
+   Poppler/LibreOffice converters) are auto-installed via the OS package
+   manager. (Runs on WSL/Linux/macOS/native Windows — see "Platform support"
+   below.)
 3. Runs the actual pipeline (`core.py`), which lives entirely in the
    `study-notes-automation` package — a separate repo, pulled in as a
    dependency (`pyproject.toml` pins it via
@@ -89,10 +91,17 @@ That root cause is fixed: `skill_package.py` now branches its file lock
 (`msvcrt` on Windows, `fcntl` elsewhere), and `func_tools_and_utils.tool_bash`
 services the Unix-only coreutils (`ls`/`cat`/`cp`/`mv`/`mkdir`) in Python on
 Windows. So the reject gate is gone (both `check_platform_supported()` and
-`print_platform_unsupported_message()` were removed). Native Windows users
-additionally need LibreOffice (`soffice`) and Poppler (`pdftoppm`) on PATH —
-these are runtime deps of the pipeline, not gated by this wizard; see
-study-notes-automation's `docs/setup-guide.md`.
+`print_platform_unsupported_message()` were removed).
+
+The pipeline also shells out to LibreOffice (`soffice`) and Poppler
+(`pdftoppm`) for the Stage-2 diagram/PDF steps. The wizard auto-installs
+these — `setup_check.ensure_external_tools()` (best-effort, warn-and-continue,
+called on every non-`--dry-run` run) — alongside the mandatory
+`ensure_claude_installed()`/`ensure_git_installed()`. All three go through
+`_pkg_install()`, which picks `winget`/`apt`/`dnf`/`pacman`/`brew` per OS. A
+just-installed tool won't be on the current process's PATH (Windows resolves
+PATH at process start), so the first run may report "installed but not on
+PATH -- open a new terminal", which is expected.
 
 Note: `pyproject.toml` pins `study-notes-automation@develop`, so a fresh
 Windows `pip install` only picks up the `msvcrt` branch once that automation
