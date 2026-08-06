@@ -27,19 +27,25 @@ aspirational" note) — install directly from GitHub.
 
 ## Install
 
-**WSL / Linux / macOS:**
+### Windows — one click
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/anoopkrgit/study-notes-runner/main/install.sh | bash
-```
+**Download [`install.bat`](https://raw.githubusercontent.com/anoopkrgit/study-notes-runner/main/install.bat) and double-click it.** That's the only manual step. It installs git, Python, the `claude` CLI, Poppler and LibreOffice as needed (via `winget`, no admin), then installs `study-notes-runner` itself.
 
-**Native Windows** (PowerShell — installs git/Python via `winget`, no admin needed):
+Prefer not to download a file? Paste this into **PowerShell** (or the Win+R Run box, prefixed with `powershell `) — same result, nothing saved to disk:
 
 ```powershell
 iwr -useb https://raw.githubusercontent.com/anoopkrgit/study-notes-runner/main/install.ps1 | iex
 ```
 
-This checks for git and Python 3.10+, installs either if missing, then
+After it finishes, open a **new** terminal, run `claude login` if prompted, then `study-notes-runner`.
+
+### WSL / Linux / macOS
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/anoopkrgit/study-notes-runner/main/install.sh | bash
+```
+
+Each installer checks for git and Python 3.10+, installs either if missing, then
 installs `study-notes-runner` itself via `pipx` (preferred) or `pip --user`.
 
 Or, if you already have git and Python 3.10+:

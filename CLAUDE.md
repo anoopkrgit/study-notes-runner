@@ -36,7 +36,10 @@ study-notes-runner --dry-run   # print the plan without invoking the claude CLI
 For end users (not local dev), see `install.sh` (WSL/Linux/macOS) /
 `install.ps1` (native Windows) / README.md's Install section instead —
 `pip install -e .` above assumes git and Python 3.10+ already exist, which is
-only guaranteed for a dev checkout, not a fresh machine.
+only guaranteed for a dev checkout, not a fresh machine. `install.bat` is a
+double-click wrapper that just fetches and runs `install.ps1` from `main`
+(kept as CRLF via `.gitattributes` `*.bat -text` so the raw download runs
+cleanly under cmd.exe).
 
 No test suite, linter, or CI checks exist yet — `.github/workflows/publish.yml`
 only builds and publishes to PyPI on GitHub release.
