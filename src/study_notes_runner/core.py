@@ -12,6 +12,18 @@ run_doctor) rather than reimplemented here, matching its exact semantics --
 see src/main.py's build_parser() docstring in that repo for the full
 mode-flag design rationale.
 
+Every REAL run (not --dry-run, not --doctor) also runs run_doctor() itself
+automatically as a pre-flight, before Stage 1/2 -- a new user shouldn't
+need to know --doctor exists or run it as a separate command before their
+first real invocation. --doctor still exists for diagnostics WITHOUT
+running the pipeline (e.g. troubleshooting without spending anything).
+
+Before any of that, paths_config.ensure_source_target_paths() resolves
+TRANSCRIPT_SRC/COLLECTED_SRC/TARGET_ROOT -- see that module's docstring for
+why: those three env vars are the only way to override
+study-notes-automation's own hardcoded personal-folder defaults
+(config/settings.py:33-35), and most users won't know they exist.
+
   - Stage 1: src.direct_api.stage1_api.run_assemble(stage1_impl="subprocess")
     handles the whole file-routing pass itself (both source folders, state
     dedup, hold-marker logic) -- no need to reimplement any of that here.
@@ -38,6 +50,7 @@ from pathlib import Path
 
 from rich.console import Console
 
+from . import paths_config
 from .bootstrap import ensure_study_notes_on_path
 
 console = Console()
@@ -62,10 +75,14 @@ def run_agent(
     doctor: bool,
     verbose: bool,
     quiet: bool,
+    reconfigure: bool,
 ) -> int:
     if doctor:
         # Ignores every other flag, matching main.py -- a diagnostic pass,
-        # not a pipeline run, so --dry-run doesn't apply to it either.
+        # not a pipeline run, so --dry-run doesn't apply to it either. Paths
+        # still need resolving first, though, since run_doctor() reports
+        # DEFAULT_TRANSCRIPT_SRC/DEFAULT_COLLECTED_SRC/DEFAULT_TARGET_ROOT.
+        paths_config.ensure_source_target_paths(reconfigure=reconfigure)
         ensure_study_notes_on_path()
         _apply_log_level(verbose, quiet)
         from src.main import run_doctor
@@ -76,10 +93,13 @@ def run_agent(
             f"[yellow]--dry-run: would run Stage 1 (mode={stage1_mode!r}, subprocess impl), "
             f"then Stage 2 (mode={stage2_mode!r}, subprocess impl) for target_dir={target_dir!r} "
             "-- or, if stage2 spends tokens and no target-dir is given, drain every ready "
-            "chapter one at a time until none remain[/yellow]"
+            "chapter one at a time until none remain. Source/target folder setup "
+            "(TRANSCRIPT_SRC/COLLECTED_SRC/TARGET_ROOT) is skipped under --dry-run to avoid "
+            "prompting/writing anything -- see paths_config.py.[/yellow]"
         )
         return 0
 
+    paths_config.ensure_source_target_paths(reconfigure=reconfigure)
     ensure_study_notes_on_path()
     _apply_log_level(verbose, quiet)
     import settings as config
@@ -88,10 +108,19 @@ def run_agent(
     # never constructs EXIT_FATAL/EXIT_RATE_LIMITED -- it only passes them
     # through from generate_notes()/run_assemble() below).
     from src.func_tools_and_utils import EXIT_OK
-    from src.main import resolve_stage_mode
+    from src.main import resolve_stage_mode, run_doctor
     from src.direct_api.stage1_api import run_assemble
     from src.direct_api.stage2_api import select_target_chapter
     from src.agents.dispatch import generate_notes
+
+    # Every real run gets a doctor pre-flight automatically -- not gated
+    # behind --doctor -- so a new user never has to know that flag exists
+    # or run it as a separate step before their first real invocation.
+    # run_doctor() is purely informational (always returns EXIT_OK, never
+    # blocks); --doctor still exists for anyone who wants diagnostics
+    # WITHOUT also running the pipeline.
+    console.print("[bold]Pre-flight: environment health check[/bold]")
+    run_doctor()
 
     stage1 = resolve_stage_mode(stage1_mode)
     stage2 = resolve_stage_mode(stage2_mode)

@@ -33,10 +33,15 @@ STAGE_MODE_CHOICES = ["off", "no-llm", "llm-token-saver", "llm-full"]
                    "CLI call, near-zero cost, dummy prompt), 'llm-full' real generation at "
                    "full cost -- actually produces the .docx (default).")
 @click.option("--doctor", is_flag=True, default=False,
-              help="Run environment health check diagnostics and exit (ignores every other flag).")
+              help="Run environment health check diagnostics and exit, WITHOUT running the "
+                   "pipeline (ignores every other flag). Not required before a normal run -- "
+                   "every real run does this same check automatically first.")
 @click.option("--dry-run", is_flag=True, default=False, help="Print what would happen without calling the claude CLI.")
 @click.option("--verbose", is_flag=True, default=False, help="Enable verbose logging.")
 @click.option("--quiet", is_flag=True, default=False, help="Suppress INFO logs; show only warnings and errors.")
+@click.option("--reconfigure", is_flag=True, default=False,
+              help="Re-prompt for TRANSCRIPT_SRC/COLLECTED_SRC/TARGET_ROOT and overwrite the saved "
+                   "config, even if one already exists.")
 def main(
     target_dir: str | None,
     stage1_mode: str,
@@ -45,6 +50,7 @@ def main(
     dry_run: bool,
     verbose: bool,
     quiet: bool,
+    reconfigure: bool,
 ) -> None:
     """Set up and run the study-notes Claude Code agent."""
     if not setup_check.check_platform_supported():
@@ -55,7 +61,7 @@ def main(
         sys.exit(1)
 
     if doctor:
-        sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet))
+        sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet, reconfigure))
 
     if not setup_check.check_claude_installed():
         setup_check.print_install_instructions()
@@ -75,7 +81,7 @@ def main(
             console.print("[bold red]Login did not complete successfully.[/bold red]")
             sys.exit(1)
 
-    sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet))
+    sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet, reconfigure))
 
 
 if __name__ == "__main__":

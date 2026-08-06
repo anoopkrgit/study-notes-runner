@@ -140,4 +140,27 @@ crashing on Stage 2).
   `cli.main()` (but not the platform/git checks) — it's a diagnostic that
   doesn't invoke the `claude` CLI itself, so gating it behind that CLI
   being present would defeat its purpose as a "why isn't this working"
-  tool.
+  tool. `run_doctor()` is ALSO called automatically on every real run (not
+  just when `--doctor` is passed) — see `core.run_agent`'s module docstring
+  — so a new user is never expected to know `--doctor` exists or run it as
+  a separate step before their first real invocation. `--doctor` as a flag
+  now only means "diagnostics WITHOUT running the pipeline."
+
+- **`paths_config.py`** exists because `study-notes-automation`'s
+  `config/settings.py:33-35` defaults `TRANSCRIPT_SRC`/`COLLECTED_SRC`/
+  `TARGET_ROOT` to the original author's own personal WSL Google Drive
+  paths, overridable only via those three undocumented env vars. Left
+  alone, a new user silently inherits paths that don't exist on their
+  machine (or, worse, exist but are wrong) instead of getting an error.
+  `core.run_agent` calls `paths_config.ensure_source_target_paths()` before
+  `ensure_study_notes_on_path()` (must run before `import settings as
+  config`, which reads these at import time) on every real invocation,
+  with three-way precedence: an already-set env var always wins and is
+  never touched; a saved `~/.config/study-notes-runner/paths.json` is
+  reused silently (just printed for visibility) on every run after the
+  first; absent both, it prompts interactively and saves the answers.
+  Deliberately does NOT re-prompt every run by default — that would make
+  unattended/scheduled use impossible, which defeats the point of the
+  pipeline this wraps — `--reconfigure` is the explicit way to change
+  saved values later. Skipped entirely under `--dry-run` (no prompting, no
+  file writes) so `--dry-run` stays a true no-op.

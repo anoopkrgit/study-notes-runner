@@ -34,7 +34,11 @@ pipx install git+https://github.com/anoopkrgit/study-notes-runner.git
 # or: pip install --user git+https://github.com/anoopkrgit/study-notes-runner.git
 ```
 
-Verify the install:
+That's it — just run `study-notes-runner`. First run prompts for your own
+source/output folders (see "First run" below) and walks you through `claude`
+CLI login if needed; every run after that just works.
+
+Verify the install without doing anything real:
 
 ```bash
 study-notes-runner --dry-run
@@ -53,13 +57,36 @@ There's no version-check or self-update mechanism — since the
 (`@develop`), re-running the upgrade command above is the only way to pick
 up its changes.
 
+## First run
+
+The underlying `study-notes-automation` pipeline defaults to the original
+author's own personal Google Drive folder paths if you don't tell it
+otherwise. The first time you run `study-notes-runner` for real (not
+`--dry-run`), it interactively asks for three folders instead:
+
+- where your raw lecture transcripts arrive
+- where other collected reference materials live
+- where generated chapter notes should be written (offers to create it if
+  it doesn't exist yet)
+
+These are saved to `~/.config/study-notes-runner/paths.json` and reused
+silently on every later run (each run prints what it's using, so you always
+know). Run with `--reconfigure` any time to change them. Setting the
+`TRANSCRIPT_SRC`/`COLLECTED_SRC`/`TARGET_ROOT` env vars yourself always
+takes precedence over both the prompt and the saved file — useful for CI or
+a scheduler.
+
+Every real run also runs an environment health check automatically first
+(the same thing `--doctor` shows) — no separate step needed.
+
 ## Usage
 
 ```bash
 study-notes-runner                                  # real run, both stages, full cost (the default)
 study-notes-runner --target-dir "path/to/chapter"    # Stage 2 only, one specific chapter
 study-notes-runner --dry-run                         # print the plan, touch nothing
-study-notes-runner --doctor                          # environment health check, then exit
+study-notes-runner --doctor                          # environment health check ONLY, then exit
+study-notes-runner --reconfigure                     # re-prompt for source/output folders
 ```
 
 `--stage1-mode`/`--stage2-mode` (`off` / `no-llm` / `llm-token-saver` / `llm-full`,
