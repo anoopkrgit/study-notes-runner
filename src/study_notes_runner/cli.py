@@ -42,6 +42,10 @@ STAGE_MODE_CHOICES = ["off", "no-llm", "llm-token-saver", "llm-full"]
 @click.option("--reconfigure", is_flag=True, default=False,
               help="Re-prompt for TRANSCRIPT_SRC/COLLECTED_SRC/TARGET_ROOT and overwrite the saved "
                    "config, even if one already exists.")
+@click.option("--reset-state", is_flag=True, default=False,
+              help="Delete Stage 1's processed-files record (assemble-state.json) before running, so "
+                   "every source file is re-evaluated. Does NOT touch generated chapters or Stage 2 "
+                   "progress. Useful after switching --stage1-mode (e.g. llm-full -> no-llm).")
 def main(
     target_dir: str | None,
     stage1_mode: str,
@@ -51,13 +55,14 @@ def main(
     verbose: bool,
     quiet: bool,
     reconfigure: bool,
+    reset_state: bool,
 ) -> None:
     """Set up and run the study-notes Claude Code agent."""
     if not setup_check.ensure_git_installed():
         sys.exit(1)
 
     if doctor:
-        sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet, reconfigure))
+        sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet, reconfigure, reset_state))
 
     if not setup_check.ensure_claude_installed():
         sys.exit(1)
@@ -81,7 +86,7 @@ def main(
             console.print("[bold red]Login did not complete successfully.[/bold red]")
             sys.exit(1)
 
-    sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet, reconfigure))
+    sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet, reconfigure, reset_state))
 
 
 if __name__ == "__main__":

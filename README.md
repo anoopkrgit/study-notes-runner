@@ -110,6 +110,7 @@ study-notes-runner --target-dir "path/to/chapter"    # Stage 2 only, one specifi
 study-notes-runner --dry-run                         # print the plan, touch nothing
 study-notes-runner --doctor                          # environment health check ONLY, then exit
 study-notes-runner --reconfigure                     # re-prompt for source/output folders
+study-notes-runner --reset-state                     # re-evaluate every file (clears Stage 1's processed-files record)
 ```
 
 `--stage1-mode`/`--stage2-mode` (`off` / `no-llm` / `llm-token-saver` / `llm-full`,

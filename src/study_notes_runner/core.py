@@ -67,6 +67,21 @@ def _apply_log_level(verbose: bool, quiet: bool) -> None:
         logger.setLevel(logging.DEBUG)
 
 
+def _reset_assembler_state(config) -> None:
+    """Delete Stage 1's processed-files record (assemble-state.json) so every
+    source file is re-evaluated this run. Deliberately narrow: does NOT touch
+    Stage 2 per-chapter progress, retry epochs, or already-generated chapter
+    folders -- only the "which files have I already routed" ledger."""
+    from src.func_tools_and_utils import logger
+    state_file = config.STATE_FILE
+    if state_file.exists():
+        state_file.unlink()
+        console.print(f"[yellow]--reset-state: deleted {state_file}; Stage 1 will re-evaluate every file.[/yellow]")
+        logger.info(f"--reset-state: deleted assembler state {state_file}")
+    else:
+        console.print(f"[dim]--reset-state: nothing to delete ({state_file} does not exist).[/dim]")
+
+
 def run_agent(
     target_dir: str | None,
     dry_run: bool,
@@ -76,6 +91,7 @@ def run_agent(
     verbose: bool,
     quiet: bool,
     reconfigure: bool,
+    reset_state: bool = False,
 ) -> int:
     if doctor:
         # Ignores every other flag, matching main.py -- a diagnostic pass,
@@ -112,6 +128,9 @@ def run_agent(
     from src.direct_api.stage1_api import run_assemble
     from src.direct_api.stage2_api import select_target_chapter
     from src.agents.dispatch import generate_notes
+
+    if reset_state:
+        _reset_assembler_state(config)
 
     # Every real run gets a doctor pre-flight automatically -- not gated
     # behind --doctor -- so a new user never has to know that flag exists
