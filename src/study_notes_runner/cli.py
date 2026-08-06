@@ -1,0 +1,82 @@
+"""
+cli.py -- `study-notes-runner` entry point.
+
+Every invocation runs the setup wizard (platform supported? git present?
+claude CLI present? authenticated?) before touching the actual agent logic
+in core.py -- except --doctor, which is diagnostic and doesn't call the
+claude CLI itself, so it's allowed to run even if the claude-CLI checks
+below it would otherwise fail (see the early-exit branch in main()).
+"""
+
+import sys
+
+import click
+from rich.console import Console
+
+from . import setup_check, core
+
+console = Console()
+
+STAGE_MODE_CHOICES = ["off", "no-llm", "llm-token-saver", "llm-full"]
+
+
+@click.command()
+@click.option("--target-dir", default=None, help="Chapter folder to generate notes for.")
+@click.option("--stage1-mode", type=click.Choice(STAGE_MODE_CHOICES), default="llm-full",
+              help="Stage 1 (assemble/route files): 'off' don't run, 'no-llm' deterministic "
+                   "filename routing only (zero LLM calls), 'llm-token-saver' cheap "
+                   "smoke-test mode (real CLI call, near-zero cost, dummy content), "
+                   "'llm-full' real routing at full cost (default).")
+@click.option("--stage2-mode", type=click.Choice(STAGE_MODE_CHOICES), default="llm-full",
+              help="Stage 2 (generate notes): 'off' don't run, 'no-llm' zero-token preview "
+                   "only (no .docx produced), 'llm-token-saver' cheap smoke-test mode (real "
+                   "CLI call, near-zero cost, dummy prompt), 'llm-full' real generation at "
+                   "full cost -- actually produces the .docx (default).")
+@click.option("--doctor", is_flag=True, default=False,
+              help="Run environment health check diagnostics and exit (ignores every other flag).")
+@click.option("--dry-run", is_flag=True, default=False, help="Print what would happen without calling the claude CLI.")
+@click.option("--verbose", is_flag=True, default=False, help="Enable verbose logging.")
+@click.option("--quiet", is_flag=True, default=False, help="Suppress INFO logs; show only warnings and errors.")
+def main(
+    target_dir: str | None,
+    stage1_mode: str,
+    stage2_mode: str,
+    doctor: bool,
+    dry_run: bool,
+    verbose: bool,
+    quiet: bool,
+) -> None:
+    """Set up and run the study-notes Claude Code agent."""
+    if not setup_check.check_platform_supported():
+        setup_check.print_platform_unsupported_message()
+        sys.exit(1)
+
+    if not setup_check.ensure_git_installed():
+        sys.exit(1)
+
+    if doctor:
+        sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet))
+
+    if not setup_check.check_claude_installed():
+        setup_check.print_install_instructions()
+        sys.exit(1)
+
+    try:
+        authenticated = setup_check.check_claude_authenticated()
+    except RuntimeError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        sys.exit(1)
+
+    if not authenticated:
+        if not click.confirm("claude CLI is not logged in. Log in now?", default=True):
+            console.print("[yellow]Cannot continue without authentication.[/yellow]")
+            sys.exit(1)
+        if not setup_check.run_claude_login(dry_run=dry_run):
+            console.print("[bold red]Login did not complete successfully.[/bold red]")
+            sys.exit(1)
+
+    sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet))
+
+
+if __name__ == "__main__":
+    main()

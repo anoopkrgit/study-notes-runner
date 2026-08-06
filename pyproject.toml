@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "study-notes-runner"
+version = "0.1.0"
+description = "Setup wizard and CLI wrapper around the study-notes-automation Claude Code agent"
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.1",
+    "rich>=13.0",
+    "study-notes-automation @ git+https://github.com/anoopkrgit/study-notes-automation.git@develop",
+]
+
+[project.scripts]
+# _preflight (not cli:main directly) so the Python-version check runs using
+# syntax that parses on any interpreter -- cli.py/core.py use 3.10-only
+# type hints that would otherwise raise a TypeError before any check could
+# run on an older Python. See _preflight.py's module docstring.
+study-notes-runner = "study_notes_runner._preflight:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

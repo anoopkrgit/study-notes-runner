@@ -1,0 +1,143 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`study-notes-runner` is a thin CLI wrapper, intended for PyPI but not currently
+published there (see "PyPI publishing is aspirational" below); distributed
+personally via `install.sh` / a git-URL `pip`/`pipx` install instead. It does
+four things before handing off to the real logic:
+
+1. `_preflight.py` (the actual console_scripts entry point, not `cli.py`):
+   is the interpreter itself new enough? See "Python-version and git checks"
+   below for why this has to be a separate, syntax-safe module.
+2. Pre-flight checks (`setup_check.py`): is the platform supported (WSL/
+   Linux/macOS — see below), is `git` on PATH, is the `claude` CLI on PATH,
+   and is it authenticated (`claude auth status` → parses the `loggedIn`
+   JSON field — exit code alone isn't reliable). Prompts to run
+   `claude login` if not.
+3. Runs the actual pipeline (`core.py`), which lives entirely in the
+   `study-notes-automation` package — a separate repo, pulled in as a
+   dependency (`pyproject.toml` pins it via
+   `git+https://github.com/anoopkrgit/study-notes-automation.git@develop`).
+   This repo contains no notes-generation logic itself.
+
+## Install / run
+
+```bash
+pip install -e .
+study-notes-runner --target-dir "path/to/chapter"
+study-notes-runner --dry-run   # print the plan without invoking the claude CLI
+```
+
+For end users (not local dev), see `install.sh` / README.md's Install
+section instead — `pip install -e .` above assumes git and Python 3.10+
+already exist, which is only guaranteed for a dev checkout, not a fresh
+machine.
+
+No test suite, linter, or CI checks exist yet — `.github/workflows/publish.yml`
+only builds and publishes to PyPI on GitHub release.
+
+## Python-version and git checks
+
+Both git and Python 3.10+ are needed before `pip install` can even resolve
+this package's dependencies (git for the `study-notes-automation` VCS
+reference; 3.10 because `cli.py`/`core.py` use PEP 604 `X | Y` type hints).
+They're handled asymmetrically, because only one of them can actually be
+fixed *after* the fact from inside an already-running process:
+
+- **git** (`setup_check.ensure_git_installed()`): checked at `cli.py`
+  runtime too, not just in `install.sh`. If missing, attempts an OS
+  package-manager install (`apt-get`/`dnf`/`pacman`/`brew`) and re-checks.
+  This is genuinely belt-and-suspenders — if `pip install` succeeded at all,
+  git necessarily existed at that point — but it's cheap insurance against
+  git being removed afterward, or someone bypassing `install.sh` in an
+  environment it would have fixed.
+- **Python version** (`_preflight.py`): CANNOT be fixed-and-continued in the
+  same process. Even after auto-installing a newer Python via apt/brew,
+  this package was never `pip install`-ed under that new interpreter, so
+  re-executing into it would just fail on the next import. `_preflight.py`
+  installs a newer Python for *next time* and tells the user to reinstall
+  under it, rather than pretending to recover.
+
+`install.sh` is the real fix for both — it runs before `pip install`, so it
+can install a missing interpreter/git and then actually use them.
+
+## PyPI publishing is aspirational
+
+`pyproject.toml`'s dependency on `study-notes-automation` is a `git+https://`
+direct/VCS reference. PyPI's upload validation (Warehouse) rejects packages
+whose own metadata declares a direct/VCS reference in `Requires-Dist` — so
+`publish.yml`'s `pypa/gh-action-pypi-publish` step will very likely fail even
+though `python -m build` succeeds. Don't treat `publish.yml` as a working,
+verified release path until `study-notes-automation` itself is on PyPI (or
+this dependency is otherwise resolved) — current distribution is git-install
+only (`pip install git+https://github.com/<owner>/study-notes-runner.git`).
+
+## Platform requirement (enforced, not just documented)
+
+`study-notes-automation`'s `src/common/skill_package.py` imports `fcntl`
+(POSIX-only) at module level. `setup_check.check_platform_supported()` is
+the first thing `cli.main()` calls, specifically to fail fast with a clear
+message on native Windows Python rather than letting this surface as an
+unhandled `ModuleNotFoundError` deep inside Stage 2 (`dispatch.generate_notes`
+lazily imports the subprocess Stage 2 module, which is where `fcntl` actually
+gets pulled in — Stage 1's subprocess module doesn't import it, so without
+this check a Windows user would get through the wizard and Stage 1 before
+crashing on Stage 2).
+
+## Architecture notes specific to this wrapper
+
+- **`bootstrap.py`** exists because `study-notes-automation`'s own code does
+  `import settings as config` and `from src...` as bare top-level names
+  (matching how that repo's own `src/main.py` sets up `sys.path` against a
+  git clone). When installed as a *pip dependency* instead, those modules
+  land in site-packages, not on `sys.path`. `ensure_study_notes_on_path()`
+  locates the install root via `config.__path__` (implicit namespace
+  package) and inserts `root` and `root/config` into `sys.path` before any
+  such import can happen. Must run before any `import settings` /
+  `from src...` reaching into that dependency.
+
+  Known risk, inherited from `study-notes-automation` and not fixed here:
+  it installs a top-level package literally named `config` — a generic name
+  a git clone never had to share a Python environment with anything else,
+  but a pip-installed package does. If another installed package or a local
+  `config.py`/`config/` on `sys.path` also claims that name, resolution
+  order decides which one wins, silently. Worth knowing if imports here
+  ever behave unexpectedly in a shared/system Python environment.
+
+- **`core.run_agent`** hardcodes `impl="subprocess"` for both stages of the
+  study-notes-automation pipeline — `--stage1-impl`/`--stage2-impl` are
+  deliberately NOT exposed as CLI flags, by scope decision. That's the
+  entire point of this package: the subprocess impl shells out to the
+  `claude` CLI and bills against a Claude subscription, avoiding a metered
+  API key.
+  - Stage 1 (`run_assemble`) handles file routing, state dedup, and hold
+    markers internally — no need to reimplement that here.
+  - Stage 2 (`generate_notes`) processes exactly one chapter per call and
+    returns `EXIT_OK` both when it generates a chapter *and* when nothing is
+    ready — these aren't distinguishable from the return value alone. So
+    when `--stage2-mode` resolves to a live run and no `--target-dir` is
+    given, the drain loop in `run_agent` calls `select_target_chapter()`
+    itself each iteration and stops when it returns `None`, rather than
+    looping on `generate_notes`'s exit code (which would spin forever on an
+    empty backlog).
+
+- **`--stage1-mode`/`--stage2-mode`/`--doctor`/`--verbose`/`--quiet`** are
+  wired straight through to study-notes-automation's own `src/main.py` --
+  `resolve_stage_mode()` and `run_doctor()` are imported and called
+  directly (after `ensure_study_notes_on_path()`), not reimplemented, so
+  their semantics can't drift from upstream. One thing this wrapper does
+  NOT copy from main.py: `--stage2-mode no-llm` hits
+  `stage2_cli.run_stage2_chapter`'s MOCK MODE branch, which returns
+  `EXIT_OK` without writing a completion marker. main.py calls
+  `generate_notes()` once per invocation regardless of mode, so this is a
+  non-issue there; `run_agent`'s drain loop would infinite-loop on it, so
+  `no-llm` mode short-circuits to a single `generate_notes()` call instead
+  of draining (see `core.py`'s module docstring for the full reasoning).
+  `--doctor` also bypasses the claude-CLI-installed/authenticated checks in
+  `cli.main()` (but not the platform/git checks) — it's a diagnostic that
+  doesn't invoke the `claude` CLI itself, so gating it behind that CLI
+  being present would defeat its purpose as a "why isn't this working"
+  tool.
