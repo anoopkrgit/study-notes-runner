@@ -29,6 +29,32 @@ function Test-Cmd($name) {
     return [bool](Get-Command $name -ErrorAction SilentlyContinue)
 }
 
+# Append a directory to the persistent *user* PATH (and this session's PATH) if
+# it isn't already there. Used because winget-installed tools like soffice and
+# pdftoppm often aren't registered on PATH, and pip --user drops console
+# scripts in a dir that isn't on PATH by default either.
+function Add-ToUserPath($dir) {
+    if (-not $dir -or -not (Test-Path $dir)) { return }
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    if (-not $userPath) { $userPath = '' }
+    $parts = $userPath -split ';' | Where-Object { $_ -ne '' }
+    if ($parts -contains $dir) { return }
+    $new = ($userPath.TrimEnd(';') + ';' + $dir).TrimStart(';')
+    [Environment]::SetEnvironmentVariable('Path', $new, 'User')
+    $env:Path = $env:Path.TrimEnd(';') + ';' + $dir
+    Log "Added to PATH: $dir"
+}
+
+# Find a tool's install dir on disk (for tools that install but don't register
+# on PATH). Returns the containing directory of the first matching exe, or $null.
+function Find-ExeDir($globs) {
+    foreach ($g in $globs) {
+        $hit = Get-ChildItem -Path $g -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($hit) { return $hit.DirectoryName }
+    }
+    return $null
+}
+
 function Install-WithWinget($id) {
     if (-not (Test-Cmd 'winget')) { return $false }
     # Pipe to Out-Host so winget's progress shows on screen but does NOT get
@@ -107,19 +133,32 @@ function Ensure-Git {
 }
 
 # Best-effort install of the runtime tools the pipeline shells out to. Unlike
-# git/Python these aren't needed for `pip install` itself, so a failure here
-# only warns -- the runner also re-checks and re-attempts these at run time.
+# git/Python these aren't needed for `pip install` itself, so problems here
+# only warn. Verification is by PRESENCE, not winget's exit code: winget
+# returns non-zero when a package is already installed with no upgrade
+# available, which is not a failure. soffice/pdftoppm frequently install
+# without landing on PATH, so we locate them on disk and add their dirs.
 function Ensure-Tools {
     $tools = @(
-        @{ Cmd = 'claude';    Id = 'Anthropic.ClaudeCode';               Label = 'Claude Code CLI' },
-        @{ Cmd = 'pdftoppm';  Id = 'oschwartz10612.Poppler';            Label = 'Poppler' },
-        @{ Cmd = 'soffice';   Id = 'TheDocumentFoundation.LibreOffice'; Label = 'LibreOffice' }
+        @{ Cmd = 'claude';   Id = 'Anthropic.ClaudeCode';               Label = 'Claude Code CLI'; Globs = @() },
+        @{ Cmd = 'pdftoppm'; Id = 'oschwartz10612.Poppler';            Label = 'Poppler';
+           Globs = @("$env:LOCALAPPDATA\Microsoft\WinGet\Packages\oschwartz10612.Poppler_*\poppler-*\Library\bin\pdftoppm.exe") },
+        @{ Cmd = 'soffice';  Id = 'TheDocumentFoundation.LibreOffice'; Label = 'LibreOffice';
+           Globs = @('C:\Program Files\LibreOffice\program\soffice.exe',
+                     'C:\Program Files (x86)\LibreOffice\program\soffice.exe') }
     )
     foreach ($t in $tools) {
         if (Test-Cmd $t.Cmd) { Log "$($t.Label) found: $((Get-Command $t.Cmd).Source)"; continue }
         Log "$($t.Label) not found; attempting install via winget..."
-        if (-not (Install-WithWinget $t.Id)) {
-            Err "Could not auto-install $($t.Label) (winget id: $($t.Id)). Install it manually before a real run."
+        Install-WithWinget $t.Id | Out-Null   # ignore exit code; verify by presence below
+        if (Test-Cmd $t.Cmd) { Log "$($t.Label) installed."; continue }
+        # Installed (or already present) but not on PATH: locate it and add its dir.
+        $dir = Find-ExeDir $t.Globs
+        if ($dir) {
+            Add-ToUserPath $dir
+            Log "$($t.Label) ready."
+        } else {
+            Err "Could not locate $($t.Label) after install. Install it manually before a real run."
         }
     }
 }
@@ -155,11 +194,17 @@ if (Test-Cmd 'pipx') {
     Log 'Installing with pipx (recommended -- isolated from other Python projects)...'
     pipx install --python "$PythonBin" $RepoUrl
     $installExit = $LASTEXITCODE
+    if ($installExit -eq 0) { pipx ensurepath | Out-Host }
 } else {
     Log 'pipx not found; installing with pip --user instead.'
-    Log "(Recommended: '& `"$PythonBin`" -m pip install --user pipx; pipx ensurepath', then re-run this script.)"
     & "$PythonBin" -m pip install --user $RepoUrl
     $installExit = $LASTEXITCODE
+    if ($installExit -eq 0) {
+        # pip --user drops study-notes-runner.exe in the user Scripts dir, which
+        # isn't on PATH by default -- add it so the command is callable.
+        $scripts = (& "$PythonBin" -c "import sysconfig; print(sysconfig.get_path('scripts','nt_user'))" 2>$null | Select-Object -Last 1)
+        if ($scripts) { Add-ToUserPath $scripts.Trim() }
+    }
 }
 
 if ($installExit -ne 0) {
@@ -167,7 +212,6 @@ if ($installExit -ne 0) {
     exit 1
 }
 
-Log 'Done. Open a NEW terminal (so freshly-installed tools land on PATH), then:'
+Log 'Done. Open a NEW terminal (so the updated PATH takes effect), then:'
 Log '  claude login                 # if not already authenticated'
 Log '  study-notes-runner --dry-run # verify, then run for real with --target-dir'
-Log 'If pdftoppm/soffice still are not found after restarting, add their install dirs to PATH -- see study-notes-automation setup-guide.md.'
