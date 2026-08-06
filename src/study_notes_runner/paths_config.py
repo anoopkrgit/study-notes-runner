@@ -12,7 +12,8 @@ Precedence, checked in ensure_source_target_paths():
   1. Already-set env vars -- an explicit override always wins, is never
      prompted for or persisted. Keeps CI/unattended use working exactly as
      study-notes-automation's own docs describe.
-  2. Saved config (~/.config/study-notes-runner/paths.json) -- printed
+  2. Saved config (~/.config/study-notes-runner/paths.json on POSIX,
+     %APPDATA%\\study-notes-runner\\paths.json on Windows) -- printed
      every run for visibility (this module's whole point is to stop values
      being silently inherited), but NOT re-prompted unless --reconfigure.
   3. Neither present: first run. Prompts interactively, then saves.
@@ -26,6 +27,7 @@ this wraps. --reconfigure is the explicit escape hatch for changing them.
 
 import json
 import os
+import platform
 from pathlib import Path
 
 import click
@@ -33,7 +35,18 @@ from rich.console import Console
 
 console = Console()
 
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "study-notes-runner"
+
+def _config_base() -> Path:
+    """Per-OS base dir for this tool's saved config. On Windows the idiomatic
+    location is %APPDATA% (roaming), not ~/.config -- XDG_CONFIG_HOME is a
+    POSIX convention. Falls back to the conventional default if the usual
+    env var is unset."""
+    if platform.system() == "Windows":
+        return Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+    return Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config")))
+
+
+CONFIG_DIR = _config_base() / "study-notes-runner"
 CONFIG_FILE = CONFIG_DIR / "paths.json"
 
 # Order matches config/settings.py:33-35 in study-notes-automation.

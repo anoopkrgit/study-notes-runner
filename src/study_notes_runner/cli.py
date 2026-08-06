@@ -1,8 +1,8 @@
 """
 cli.py -- `study-notes-runner` entry point.
 
-Every invocation runs the setup wizard (platform supported? git present?
-claude CLI present? authenticated?) before touching the actual agent logic
+Every invocation runs the setup wizard (git present? claude CLI present?
+authenticated?) before touching the actual agent logic
 in core.py -- except --doctor, which is diagnostic and doesn't call the
 claude CLI itself, so it's allowed to run even if the claude-CLI checks
 below it would otherwise fail (see the early-exit branch in main()).
@@ -53,10 +53,6 @@ def main(
     reconfigure: bool,
 ) -> None:
     """Set up and run the study-notes Claude Code agent."""
-    if not setup_check.check_platform_supported():
-        setup_check.print_platform_unsupported_message()
-        sys.exit(1)
-
     if not setup_check.ensure_git_installed():
         sys.exit(1)
 

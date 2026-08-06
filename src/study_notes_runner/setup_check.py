@@ -40,33 +40,6 @@ _INSTALL_INSTRUCTIONS = {
 }
 
 
-def check_platform_supported() -> bool:
-    """Return True unless running on native Windows Python.
-
-    study-notes-automation's skill-sync locking (src/common/skill_package.py)
-    imports fcntl at module level, which doesn't exist on native Windows --
-    only discovered at Stage 2 runtime otherwise, well after this wizard's
-    other checks have already passed. platform.system() reports "Linux"
-    inside WSL, so this only rejects an actual native Windows interpreter.
-    """
-    return platform.system() != "Windows"
-
-
-def print_platform_unsupported_message() -> None:
-    console.print(
-        Panel(
-            "study-notes-runner requires WSL, Linux, or macOS.\n\n"
-            "The underlying study-notes-automation pipeline depends on "
-            "[bold]fcntl[/bold] (POSIX file locking) for its skill-sync step, "
-            "which isn't available on native Windows Python.\n\n"
-            "Install WSL and run this tool from inside your WSL distro:\n\n"
-            "  [bold]wsl --install[/bold]",
-            title="[bold red]Unsupported platform (native Windows)[/bold red]",
-            border_style="red",
-        )
-    )
-
-
 def check_git_installed() -> bool:
     """Return True if `git` is on PATH."""
     return shutil.which("git") is not None
@@ -104,6 +77,14 @@ def ensure_git_installed() -> bool:
             if shutil.which("brew"):
                 subprocess.run(["brew", "install", "git"], check=True)
                 installed = True
+        elif system == "Windows":
+            if shutil.which("winget"):
+                subprocess.run(
+                    ["winget", "install", "-e", "--id", "Git.Git",
+                     "--accept-source-agreements", "--accept-package-agreements"],
+                    check=True,
+                )
+                installed = True
     except (OSError, subprocess.SubprocessError) as exc:
         console.print(f"[bold red]Automatic git install failed: {exc}[/bold red]")
 
@@ -116,7 +97,8 @@ def ensure_git_installed() -> bool:
             "Could not install git automatically. Install it manually, then re-run:\n\n"
             "  [bold]sudo apt-get install -y git[/bold]   (Debian/Ubuntu)\n"
             "  [bold]sudo dnf install -y git[/bold]        (Fedora)\n"
-            "  [bold]brew install git[/bold]               (macOS)\n\n"
+            "  [bold]brew install git[/bold]               (macOS)\n"
+            "  [bold]winget install -e --id Git.Git[/bold] (Windows)\n\n"
             "https://git-scm.com/downloads",
             title="[bold red]git not found[/bold red]",
             border_style="red",

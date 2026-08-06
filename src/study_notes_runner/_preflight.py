@@ -45,6 +45,10 @@ def _print_manual_python_instructions():
         print("  brew install python@3.10")
         print("  python3.10 -m pip install --user pipx")
         print("  pipx install git+https://github.com/anoopkrgit/study-notes-runner.git")
+    elif system == "Windows":
+        print("  winget install -e --id Python.Python.3.12   # or https://www.python.org/downloads/")
+        print("  py -m pip install --user pipx")
+        print("  pipx install git+https://github.com/anoopkrgit/study-notes-runner.git")
     else:
         print("  https://www.python.org/downloads/")
 
@@ -73,6 +77,14 @@ def ensure_python_installed():
         elif system == "Darwin":
             if _which("brew"):
                 subprocess.run(["brew", "install", "python@3.10"], check=True)
+                installed = True
+        elif system == "Windows":
+            if _which("winget"):
+                subprocess.run(
+                    ["winget", "install", "-e", "--id", "Python.Python.3.12",
+                     "--accept-source-agreements", "--accept-package-agreements"],
+                    check=True,
+                )
                 installed = True
     except (OSError, subprocess.SubprocessError) as exc:
         print("Automatic Python install failed: %s" % (exc,))

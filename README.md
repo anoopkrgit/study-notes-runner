@@ -1,27 +1,39 @@
 # study-notes-runner
 
-CLI wrapper that runs a setup wizard (checks the platform is supported, the
-`claude` CLI is installed, and it's authenticated) before invoking the
-study-notes-automation Claude Code agent.
+CLI wrapper that runs a setup wizard (checks `git` and the `claude` CLI are
+installed and it's authenticated) before invoking the study-notes-automation
+Claude Code agent.
 
 ## Requirements
 
-- WSL, Linux, or macOS. Native Windows Python isn't supported — the
-  underlying pipeline's skill-sync step depends on `fcntl` (POSIX file
-  locking), which doesn't exist on Windows. Checked automatically on
-  startup.
+- WSL, Linux, macOS, **or native Windows**. The underlying pipeline is
+  cross-platform (its skill-sync locking uses `msvcrt` on Windows and `fcntl`
+  elsewhere). On native Windows you additionally need **LibreOffice**
+  (`soffice`) and **Poppler** (`pdftoppm`) on PATH for the diagram/PDF steps —
+  `winget install TheDocumentFoundation.LibreOffice` and
+  `winget install oschwartz10612.Poppler` (see study-notes-automation's
+  `docs/setup-guide.md`).
 - Python 3.10+ and git — both needed to `pip install` this package at all
   (git to resolve the `study-notes-automation` dependency, Python 3.10 for
-  language features this code and its dependency use). `install.sh` checks
-  for and installs both automatically; see below.
+  language features this code and its dependency use). `install.sh`
+  (WSL/Linux/macOS) and `install.ps1` (native Windows) check for and install
+  both automatically; see below.
 
 This package isn't published on PyPI (see `CLAUDE.md`'s "PyPI publishing is
 aspirational" note) — install directly from GitHub.
 
 ## Install
 
+**WSL / Linux / macOS:**
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/anoopkrgit/study-notes-runner/main/install.sh | bash
+```
+
+**Native Windows** (PowerShell — installs git/Python via `winget`, no admin needed):
+
+```powershell
+iwr -useb https://raw.githubusercontent.com/anoopkrgit/study-notes-runner/main/install.ps1 | iex
 ```
 
 This checks for git and Python 3.10+, installs either if missing, then
@@ -69,7 +81,8 @@ otherwise. The first time you run `study-notes-runner` for real (not
 - where generated chapter notes should be written (offers to create it if
   it doesn't exist yet)
 
-These are saved to `~/.config/study-notes-runner/paths.json` and reused
+These are saved to `~/.config/study-notes-runner/paths.json` (or
+`%APPDATA%\study-notes-runner\paths.json` on native Windows) and reused
 silently on every later run (each run prints what it's using, so you always
 know). Run with `--reconfigure` any time to change them. Setting the
 `TRANSCRIPT_SRC`/`COLLECTED_SRC`/`TARGET_ROOT` env vars yourself always

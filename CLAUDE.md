@@ -12,11 +12,11 @@ four things before handing off to the real logic:
 1. `_preflight.py` (the actual console_scripts entry point, not `cli.py`):
    is the interpreter itself new enough? See "Python-version and git checks"
    below for why this has to be a separate, syntax-safe module.
-2. Pre-flight checks (`setup_check.py`): is the platform supported (WSL/
-   Linux/macOS — see below), is `git` on PATH, is the `claude` CLI on PATH,
-   and is it authenticated (`claude auth status` → parses the `loggedIn`
-   JSON field — exit code alone isn't reliable). Prompts to run
-   `claude login` if not.
+2. Pre-flight checks (`setup_check.py`): is `git` on PATH, is the `claude`
+   CLI on PATH, and is it authenticated (`claude auth status` → parses the
+   `loggedIn` JSON field — exit code alone isn't reliable). Prompts to run
+   `claude login` if not. (Runs on WSL/Linux/macOS/native Windows — see
+   "Platform support" below.)
 3. Runs the actual pipeline (`core.py`), which lives entirely in the
    `study-notes-automation` package — a separate repo, pulled in as a
    dependency (`pyproject.toml` pins it via
@@ -31,10 +31,10 @@ study-notes-runner --target-dir "path/to/chapter"
 study-notes-runner --dry-run   # print the plan without invoking the claude CLI
 ```
 
-For end users (not local dev), see `install.sh` / README.md's Install
-section instead — `pip install -e .` above assumes git and Python 3.10+
-already exist, which is only guaranteed for a dev checkout, not a fresh
-machine.
+For end users (not local dev), see `install.sh` (WSL/Linux/macOS) /
+`install.ps1` (native Windows) / README.md's Install section instead —
+`pip install -e .` above assumes git and Python 3.10+ already exist, which is
+only guaranteed for a dev checkout, not a fresh machine.
 
 No test suite, linter, or CI checks exist yet — `.github/workflows/publish.yml`
 only builds and publishes to PyPI on GitHub release.
@@ -49,7 +49,8 @@ fixed *after* the fact from inside an already-running process:
 
 - **git** (`setup_check.ensure_git_installed()`): checked at `cli.py`
   runtime too, not just in `install.sh`. If missing, attempts an OS
-  package-manager install (`apt-get`/`dnf`/`pacman`/`brew`) and re-checks.
+  package-manager install (`apt-get`/`dnf`/`pacman`/`brew`/`winget`) and
+  re-checks.
   This is genuinely belt-and-suspenders — if `pip install` succeeded at all,
   git necessarily existed at that point — but it's cheap insurance against
   git being removed afterward, or someone bypassing `install.sh` in an
@@ -75,17 +76,27 @@ verified release path until `study-notes-automation` itself is on PyPI (or
 this dependency is otherwise resolved) — current distribution is git-install
 only (`pip install git+https://github.com/<owner>/study-notes-runner.git`).
 
-## Platform requirement (enforced, not just documented)
+## Platform support
 
-`study-notes-automation`'s `src/common/skill_package.py` imports `fcntl`
-(POSIX-only) at module level. `setup_check.check_platform_supported()` is
-the first thing `cli.main()` calls, specifically to fail fast with a clear
-message on native Windows Python rather than letting this surface as an
-unhandled `ModuleNotFoundError` deep inside Stage 2 (`dispatch.generate_notes`
-lazily imports the subprocess Stage 2 module, which is where `fcntl` actually
-gets pulled in — Stage 1's subprocess module doesn't import it, so without
-this check a Windows user would get through the wizard and Stage 1 before
-crashing on Stage 2).
+WSL, Linux, macOS, and **native Windows** are all supported. This used to
+reject native Windows: `study-notes-automation`'s
+`src/common/skill_package.py` imported `fcntl` (POSIX-only) at module level,
+so importing it crashed on Windows — and `setup_check.check_platform_supported()`
+existed to fail fast with a clear message before that surfaced as an
+unhandled `ModuleNotFoundError` deep inside Stage 2.
+
+That root cause is fixed: `skill_package.py` now branches its file lock
+(`msvcrt` on Windows, `fcntl` elsewhere), and `func_tools_and_utils.tool_bash`
+services the Unix-only coreutils (`ls`/`cat`/`cp`/`mv`/`mkdir`) in Python on
+Windows. So the reject gate is gone (both `check_platform_supported()` and
+`print_platform_unsupported_message()` were removed). Native Windows users
+additionally need LibreOffice (`soffice`) and Poppler (`pdftoppm`) on PATH —
+these are runtime deps of the pipeline, not gated by this wizard; see
+study-notes-automation's `docs/setup-guide.md`.
+
+Note: `pyproject.toml` pins `study-notes-automation@develop`, so a fresh
+Windows `pip install` only picks up the `msvcrt` branch once that automation
+fix is on `develop`.
 
 ## Architecture notes specific to this wrapper
 
