@@ -97,9 +97,11 @@ Windows. So the reject gate is gone (both `check_platform_supported()` and
 `print_platform_unsupported_message()` were removed).
 
 The pipeline also shells out to LibreOffice (`soffice`) and Poppler
-(`pdftoppm`) for the Stage-2 diagram/PDF steps. The wizard auto-installs
+(`pdftoppm`) for the Stage-2 diagram/PDF steps, and to Node.js + the global
+`docx` package to build the actual .docx. The wizard auto-installs all of
 these — `setup_check.ensure_external_tools()` (best-effort, warn-and-continue,
-called on every non-`--dry-run` run) — alongside the mandatory
+called on every non-`--dry-run` run; `_ensure_node_docx()` handles the npm
+package) — alongside the mandatory
 `ensure_claude_installed()`/`ensure_git_installed()`. All three go through
 `_pkg_install()`, which picks `winget`/`apt`/`dnf`/`pacman`/`brew` per OS. A
 just-installed tool won't be on the current process's PATH (Windows resolves

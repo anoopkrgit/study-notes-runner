@@ -68,6 +68,13 @@ _LIBREOFFICE_PKGS = {
     "brew": ["--cask", "libreoffice"],
     "winget": ["-e", "--id", "TheDocumentFoundation.LibreOffice", *_WINGET_ACCEPT],
 }
+_NODE_PKGS = {
+    "apt-get": ["nodejs", "npm"],
+    "dnf": ["nodejs", "npm"],
+    "pacman": ["nodejs", "npm"],
+    "brew": ["node"],
+    "winget": ["-e", "--id", "OpenJS.NodeJS.LTS", *_WINGET_ACCEPT],
+}
 
 
 def _pkg_install(pkgs: dict) -> bool:
@@ -224,10 +231,11 @@ def ensure_claude_installed() -> bool:
 
 
 def ensure_external_tools() -> None:
-    """Best-effort: ensure the Stage-2 diagram/PDF converters -- `pdftoppm`
-    (Poppler) and `soffice` (LibreOffice) -- are on PATH, auto-installing any
-    that are missing. WARN-and-continue, never a hard gate: a run that draws
-    no diagrams doesn't need them, and a just-installed tool won't be on this
+    """Best-effort: ensure the Stage-2 external tools are on PATH,
+    auto-installing any that are missing -- `pdftoppm` (Poppler) and `soffice`
+    (LibreOffice) for the diagram/PDF steps, and Node.js + the global `docx`
+    package, which the generator uses to build the actual .docx. WARN-and-
+    continue, never a hard gate: a just-installed tool won't be on this
     session's PATH until a new terminal opens.
     """
     tools = [
@@ -235,6 +243,7 @@ def ensure_external_tools() -> None:
          "https://github.com/oschwartz10612/poppler-windows (add its bin\\ to PATH)"),
         ("soffice", "LibreOffice", _LIBREOFFICE_PKGS,
          "https://www.libreoffice.org/download"),
+        ("node", "Node.js", _NODE_PKGS, "https://nodejs.org/en/download"),
     ]
     for exe, label, pkgs, link in tools:
         if shutil.which(exe):
@@ -250,9 +259,29 @@ def ensure_external_tools() -> None:
             )
         else:
             console.print(
-                f"[yellow]Could not auto-install {label}; the diagram/PDF steps will fail "
+                f"[yellow]Could not auto-install {label}; a real generation will fail "
                 f"without it. Install it manually: {link}[/yellow]"
             )
+    _ensure_node_docx()
+
+
+def _ensure_node_docx() -> None:
+    """Ensure the global Node `docx` package is present (the .docx builder
+    depends on it). No-op if npm isn't on PATH yet -- e.g. Node was just
+    installed and needs a new terminal first."""
+    npm = shutil.which("npm")
+    if not npm:
+        return
+    try:
+        listed = subprocess.run([npm, "ls", "-g", "docx"],
+                                capture_output=True, text=True, timeout=60)
+        if "docx@" in listed.stdout:
+            return
+        console.print("[yellow]Installing the Node 'docx' package (global)...[/yellow]")
+        subprocess.run([npm, "install", "-g", "docx"], timeout=300)
+    except (OSError, subprocess.SubprocessError) as exc:
+        console.print(f"[yellow]Could not install the Node 'docx' package: {exc} "
+                      f"-- run 'npm install -g docx' manually.[/yellow]")
 
 
 def check_claude_authenticated() -> bool:

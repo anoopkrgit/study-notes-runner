@@ -9,10 +9,11 @@ Claude Code agent.
 - WSL, Linux, macOS, **or native Windows**. The underlying pipeline is
   cross-platform (its skill-sync locking uses `msvcrt` on Windows and `fcntl`
   elsewhere).
-- The `claude` CLI plus **LibreOffice** (`soffice`) and **Poppler**
-  (`pdftoppm`, for the diagram/PDF steps) — **the runner auto-installs all
-  three** via the OS package manager (`winget` on Windows, `apt`/`dnf`/`brew`
-  elsewhere) if they're missing. On Windows a freshly installed tool isn't on
+- The `claude` CLI, **Node.js** (+ the global `docx` package, used to build
+  the .docx), **LibreOffice** (`soffice`) and **Poppler** (`pdftoppm`, for the
+  diagram/PDF steps) — **the runner auto-installs all of these** via the OS
+  package manager (`winget` on Windows, `apt`/`dnf`/`brew` elsewhere) if
+  they're missing. On Windows a freshly installed tool isn't on
   PATH until you open a new terminal, so the first run may ask you to restart
   and re-run. The Claude *desktop app* does **not** count — it's a different
   product and doesn't put `claude` on PATH.

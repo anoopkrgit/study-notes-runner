@@ -145,7 +145,9 @@ function Ensure-Tools {
            Globs = @("$env:LOCALAPPDATA\Microsoft\WinGet\Packages\oschwartz10612.Poppler_*\poppler-*\Library\bin\pdftoppm.exe") },
         @{ Cmd = 'soffice';  Id = 'TheDocumentFoundation.LibreOffice'; Label = 'LibreOffice';
            Globs = @('C:\Program Files\LibreOffice\program\soffice.exe',
-                     'C:\Program Files (x86)\LibreOffice\program\soffice.exe') }
+                     'C:\Program Files (x86)\LibreOffice\program\soffice.exe') },
+        @{ Cmd = 'node';     Id = 'OpenJS.NodeJS.LTS';                  Label = 'Node.js';
+           Globs = @('C:\Program Files\nodejs\node.exe') }
     )
     foreach ($t in $tools) {
         if (Test-Cmd $t.Cmd) { Log "$($t.Label) found: $((Get-Command $t.Cmd).Source)"; continue }
@@ -189,6 +191,19 @@ $PythonBin = Ensure-Python
 if (-not $PythonBin) { exit 1 }
 
 Ensure-Tools
+
+# The generator builds the actual .docx with the Node 'docx' package (global).
+# Resolve npm even if Node was just installed and isn't on PATH in this session.
+$npmPath = $null
+$npmCmd = Get-Command npm -ErrorAction SilentlyContinue
+if ($npmCmd) { $npmPath = $npmCmd.Source }
+elseif (Test-Path 'C:\Program Files\nodejs\npm.cmd') { $npmPath = 'C:\Program Files\nodejs\npm.cmd' }
+if ($npmPath) {
+    Log "Ensuring the Node 'docx' package (global)..."
+    & $npmPath install -g docx | Out-Host
+} else {
+    Err "npm not found; open a NEW terminal after this finishes and run: npm install -g docx"
+}
 
 if (Test-Cmd 'pipx') {
     Log 'Installing with pipx (recommended -- isolated from other Python projects)...'

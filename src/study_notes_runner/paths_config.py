@@ -81,6 +81,12 @@ def _prompt_for_paths(defaults: dict) -> dict:
     for var, description in _FIELDS:
         default = defaults.get(var, "")
         raw = click.prompt(f"{description} ({var})", default=default or None, show_default=bool(default))
+        # Users routinely paste a path wrapped in quotes -- Windows' Explorer
+        # "Copy as path" adds them, and quoting is the natural way to handle
+        # the spaces in these Google-Drive paths. A leading quote would make
+        # Path() treat it as relative and resolve it against the CWD (e.g.
+        # C:\Windows\System32\"G:\..."). Strip surrounding whitespace/quotes.
+        raw = raw.strip().strip('"').strip("'").strip()
         path = Path(raw).expanduser().resolve()
         if var == "TARGET_ROOT" and not path.exists():
             if click.confirm(f"  {path} doesn't exist yet -- create it?", default=True):
