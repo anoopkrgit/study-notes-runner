@@ -172,11 +172,14 @@ fix is on `develop`.
   now only means "diagnostics WITHOUT running the pipeline."
 
 - **`paths_config.py`** exists because `study-notes-automation`'s
-  `config/settings.py:33-35` defaults `TRANSCRIPT_SRC`/`COLLECTED_SRC`/
-  `TARGET_ROOT` to the original author's own personal WSL Google Drive
-  paths, overridable only via those three undocumented env vars. Left
-  alone, a new user silently inherits paths that don't exist on their
-  machine (or, worse, exist but are wrong) instead of getting an error.
+  `DEFAULT_TRANSCRIPT_SRC`/`DEFAULT_COLLECTED_SRC`/`DEFAULT_TARGET_ROOT` in
+  `config/settings.py` are inert **generic placeholders**, settable only via
+  the `TRANSCRIPT_SRC`/`COLLECTED_SRC`/`TARGET_ROOT` env vars. (They used to
+  default to the original author's own WSL Google Drive paths, which leaked a
+  student's name and coaching programme from a public repo; that is fixed, and
+  this module is now the only route real paths take.) Left alone, the
+  placeholders resolve to folders nobody has, so Stage 1 finds 0 files and the
+  run reports success having done nothing — a silent no-op, not an error.
   `core.run_agent` calls `paths_config.ensure_source_target_paths()` before
   `ensure_study_notes_on_path()` (must run before `import settings as
   config`, which reads these at import time) on every real invocation,

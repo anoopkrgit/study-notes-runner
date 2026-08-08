@@ -20,9 +20,9 @@ running the pipeline (e.g. troubleshooting without spending anything).
 
 Before any of that, paths_config.ensure_source_target_paths() resolves
 TRANSCRIPT_SRC/COLLECTED_SRC/TARGET_ROOT -- see that module's docstring for
-why: those three env vars are the only way to override
-study-notes-automation's own hardcoded personal-folder defaults
-(config/settings.py:33-35), and most users won't know they exist.
+why: those three env vars are the only way to point study-notes-automation at
+real folders, since its DEFAULT_* paths in config/settings.py are deliberately
+inert placeholders, and most users won't know the vars exist.
 
   - Stage 1: src.direct_api.stage1_api.run_assemble(stage1_impl="subprocess")
     handles the whole file-routing pass itself (both source folders, state

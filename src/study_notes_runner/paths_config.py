@@ -1,12 +1,18 @@
 """
 paths_config.py -- resolves TRANSCRIPT_SRC/COLLECTED_SRC/TARGET_ROOT before
-study-notes-automation's config/settings.py reads them at import time
-(settings.py:33-35 -- each is os.environ.get(VAR, "<the original author's
-own WSL Google Drive path>")). Without this module, a new user who doesn't
-know those env vars exist silently inherits the author's own personal
-folders instead of being asked for their own -- Stage 1 would then either
-error against paths that don't exist on their machine, or (worse) find 0
-files and report success having done nothing.
+study-notes-automation's config/settings.py reads them at import time (each
+is os.environ.get(VAR, "<a generic placeholder path>")).
+
+This module is now the ONLY way real paths reach the pipeline. settings.py
+deliberately ships inert placeholders (".../Education/Student/...") and has no
+.env or local config of its own -- that repo is public, and it previously
+carried the original author's real Google Drive paths as the defaults, which
+leaked a student's name and their coaching programme.
+
+So without this module the failure is the quiet one: the placeholders don't
+exist on anyone's machine, Stage 1 finds 0 files, and the run reports success
+having done nothing. It does not error. Anything that invokes the pipeline
+without going through here has to guarantee those three vars itself.
 
 Precedence, checked in ensure_source_target_paths():
   1. Already-set env vars -- an explicit override always wins, is never
@@ -49,7 +55,8 @@ def _config_base() -> Path:
 CONFIG_DIR = _config_base() / "study-notes-runner"
 CONFIG_FILE = CONFIG_DIR / "paths.json"
 
-# Order matches config/settings.py:33-35 in study-notes-automation.
+# Order matches the DEFAULT_* path definitions in study-notes-automation's
+# config/settings.py (no line numbers -- they drift).
 _FIELDS = (
     ("TRANSCRIPT_SRC", "Folder where raw lecture transcripts arrive"),
     ("COLLECTED_SRC", "Folder with other collected reference/study materials"),
