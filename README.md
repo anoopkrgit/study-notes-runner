@@ -75,10 +75,12 @@ Verify the install without doing anything real:
 study-notes-runner --dry-run
 ```
 
-`--dry-run` runs the environment health check (the same "doctor" pass a real run
-does) and prints what it *would* do, without calling the `claude` CLI, prompting
-for folders, or writing anything. Use it to confirm every required tool, key and
-path is in place before a real generation — anything missing is listed here.
+`--dry-run` is the full, no-cost preflight: it runs the environment health
+check and prints what a real run *would* do (which stages/chapters), without
+producing notes or spending tokens. It checks `claude` login **last** — the one
+setup step it leaves for the real run — so if you skip or cancel that, it still
+confirms everything else is ready. Use it to verify every required tool, key and
+path before a real generation.
 
 ### Upgrading / reinstalling
 
@@ -113,16 +115,15 @@ know). Run with `--reconfigure` any time to change them. Setting the
 takes precedence over both the prompt and the saved file — useful for CI or
 a scheduler.
 
-Every real run also runs an environment health check automatically first
-(the same thing `--doctor` shows) — no separate step needed.
+Every real run also runs an environment health check automatically first —
+the same one `--dry-run` shows — so there's no separate diagnostics step.
 
 ## Usage
 
 ```bash
 study-notes-runner                                  # real run, both stages, full cost (the default)
 study-notes-runner --target-dir "path/to/chapter"    # Stage 2 only, one specific chapter
-study-notes-runner --dry-run                         # print the plan, touch nothing
-study-notes-runner --doctor                          # environment health check ONLY, then exit
+study-notes-runner --dry-run                         # health check + plan, no tokens (checks login last)
 study-notes-runner --reconfigure                     # re-prompt for source/output folders
 study-notes-runner --reset-state                     # re-evaluate every file (clears Stage 1's processed-files record)
 ```
@@ -145,5 +146,5 @@ runs the `subprocess` (claude CLI) implementation; see CLAUDE.md.
 
 On first run, if the `claude` CLI is missing, you'll get OS-specific install
 instructions. If it's installed but not logged in, you'll be prompted to run
-`claude login`. `--doctor` is the exception — it doesn't call the `claude`
-CLI itself, so it still runs even if those checks would otherwise fail.
+`claude login` — up front on a real run, or as the last step on a `--dry-run`
+(where skipping it is fine and leaves everything else verified).

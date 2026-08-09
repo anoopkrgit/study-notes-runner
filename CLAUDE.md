@@ -149,7 +149,7 @@ fix is on `develop`.
     looping on `generate_notes`'s exit code (which would spin forever on an
     empty backlog).
 
-- **`--stage1-mode`/`--stage2-mode`/`--doctor`/`--verbose`/`--quiet`** are
+- **`--stage1-mode`/`--stage2-mode`/`--verbose`/`--quiet`** are
   wired straight through to study-notes-automation's own `src/main.py` --
   `resolve_stage_mode()` and `run_doctor()` are imported and called
   directly (after `ensure_study_notes_on_path()`), not reimplemented, so
@@ -161,15 +161,14 @@ fix is on `develop`.
   non-issue there; `run_agent`'s drain loop would infinite-loop on it, so
   `no-llm` mode short-circuits to a single `generate_notes()` call instead
   of draining (see `core.py`'s module docstring for the full reasoning).
-  `--doctor` also bypasses the claude-CLI-installed/authenticated checks in
-  `cli.main()` (but not the platform/git checks) — it's a diagnostic that
-  doesn't invoke the `claude` CLI itself, so gating it behind that CLI
-  being present would defeat its purpose as a "why isn't this working"
-  tool. `run_doctor()` is ALSO called automatically on every real run (not
-  just when `--doctor` is passed) — see `core.run_agent`'s module docstring
-  — so a new user is never expected to know `--doctor` exists or run it as
-  a separate step before their first real invocation. `--doctor` as a flag
-  now only means "diagnostics WITHOUT running the pipeline."
+  `run_doctor()` is called automatically as a pre-flight on BOTH a real run
+  and a `--dry-run` (never gated behind a separate flag) — so a new user is
+  never expected to run diagnostics as a separate step. The old standalone
+  `--doctor` flag was removed as redundant once `--dry-run` folded in the
+  health check: `--dry-run` is now the no-token way to check the environment
+  and preview a run, and it verifies `claude` login LAST (in
+  `cli._dry_run_login_check()`) so a skip/cancel still reports everything
+  else as ready.
 
 - **`paths_config.py`** exists because `study-notes-automation`'s
   `DEFAULT_TRANSCRIPT_SRC`/`DEFAULT_COLLECTED_SRC`/`DEFAULT_TARGET_ROOT` in

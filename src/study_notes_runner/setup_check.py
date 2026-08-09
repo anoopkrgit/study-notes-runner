@@ -468,11 +468,10 @@ def check_claude_authenticated() -> bool:
         ) from exc
 
 
-def run_claude_login(dry_run: bool = False) -> bool:
-    """Invoke `claude login` interactively. Returns True on success."""
-    if dry_run:
-        console.print("[yellow]--dry-run: would invoke `claude login` here[/yellow]")
-        return True
+def run_claude_login() -> bool:
+    """Invoke `claude login` interactively. Returns True on success. Called for
+    real from both a real run and a --dry-run (login is the one setup step a dry
+    run actually performs, if the user opts in when prompted)."""
     try:
         result = subprocess.run(["claude", "login"])
     except FileNotFoundError as exc:
