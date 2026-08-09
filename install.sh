@@ -22,6 +22,7 @@ REPO_URL="git+https://github.com/anoopkrgit/study-notes-runner.git"
 
 log() { echo "==> $*"; }
 err() { echo "ERROR: $*" >&2; }
+note() { echo "NOTE: $*"; }
 
 # Loud failure banner for ANY unguarded error (set -e). STAGE is updated as the
 # script progresses so the message says what was happening when it broke.
@@ -113,14 +114,19 @@ ensure_python || exit 1
 warn_if_not_on_path() {
     # A freshly-installed console script may live in a bin dir that isn't on the
     # CURRENT shell's PATH (pipx ensurepath / pip --user only edit the rc file,
-    # which takes effect in NEW shells). This is a NOTE, not a failure -- the
-    # package is installed; the shell just needs a restart.
+    # which takes effect in NEW shells). This is a normal last step of a fresh
+    # install, NOT a failure -- the package is installed and the rc file is
+    # already updated; the current shell just needs to pick that up. So this is
+    # printed as a NOTE (stdout), never an ERROR.
     local dir="$1"
     case ":${PATH}:" in
         *":${dir}:"*) return 0 ;;
     esac
-    err "NOTE: '${dir}' is not on this shell's PATH yet -- open a new shell"
-    err "      (or 'source ~/.bashrc') before running 'study-notes-runner'."
+    note "'${dir}' isn't on THIS shell's PATH yet -- that's the normal last step"
+    note "of a fresh install, not an error. To refresh PATH before running"
+    note "'study-notes-runner', do either one:"
+    note "  * open a new terminal window, or"
+    note "  * just run:  bash"
 }
 
 # Print the path to the installed study-notes-runner executable, or return 1.
@@ -284,6 +290,8 @@ case ":${PATH}:" in
     *":$(dirname "$SNR_EXE"):"*)
         log "SUCCESS: setup complete. Verify with: study-notes-runner --dry-run" ;;
     *)
-        log "SUCCESS: setup complete (open a NEW shell first so PATH updates)."
-        log "         Verify with: $SNR_EXE --dry-run" ;;
+        log "SUCCESS: setup complete."
+        note "One last step to refresh PATH -- open a new terminal, or just run: bash"
+        note "Then verify with: study-notes-runner --dry-run"
+        note "(or run it right now, without refreshing PATH: $SNR_EXE --dry-run)" ;;
 esac
