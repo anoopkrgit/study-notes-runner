@@ -9,7 +9,13 @@
 # possible (see src/study_notes_runner/_preflight.py's docstring for why the
 # Python case specifically can only be detected-and-guided post-install,
 # not repaired). So this script auto-installs both first, then installs the
-# package itself.
+# package itself and the mandatory claude CLI.
+#
+# FAIL-LOUD CONTRACT: this script never prints a success line unless the
+# `study-notes-runner` command actually exists AND runs. Any step that cannot
+# complete the setup exits non-zero with a visible ERROR banner -- it must not
+# "say Done" over a broken install (past runs did exactly that when pip
+# silently produced an 'UNKNOWN 0.0.0' build with no console script).
 set -euo pipefail
 
 REPO_URL="git+https://github.com/anoopkrgit/study-notes-runner.git"
@@ -17,16 +23,32 @@ REPO_URL="git+https://github.com/anoopkrgit/study-notes-runner.git"
 log() { echo "==> $*"; }
 err() { echo "ERROR: $*" >&2; }
 
+# Loud failure banner for ANY unguarded error (set -e). STAGE is updated as the
+# script progresses so the message says what was happening when it broke.
+STAGE="starting up"
+on_error() {
+    local ec=$?
+    err "============================================================"
+    err "INSTALL FAILED while ${STAGE} (exit ${ec})."
+    err "Setup did NOT complete -- see the error output above for the cause."
+    err "============================================================"
+    exit "$ec"
+}
+trap on_error ERR
+
 OS="$(uname -s)"
 
 pkg_install() {
-    # pkg_install <apt-get-pkg> <dnf-pkg> <brew-pkg>
+    # pkg_install <apt-get-pkg> <dnf-pkg> <brew-pkg> [pacman-pkg]
+    # pacman-pkg defaults to the apt name; pass it explicitly when Arch names
+    # the package differently (e.g. pipx -> python-pipx).
+    local pac="${4:-$1}"
     if command -v apt-get >/dev/null 2>&1; then
         sudo apt-get update && sudo apt-get install -y "$1"
     elif command -v dnf >/dev/null 2>&1; then
         sudo dnf install -y "$2"
     elif command -v pacman >/dev/null 2>&1; then
-        sudo pacman -Sy --noconfirm "$1"
+        sudo pacman -Sy --noconfirm "$pac"
     elif command -v brew >/dev/null 2>&1; then
         brew install "$3"
     else
@@ -88,51 +110,173 @@ fi
 ensure_git || exit 1
 ensure_python || exit 1
 
-# warn_if_not_on_path <dir> -- pipx ensurepath / pip --user edit the shell rc
-# but never change the CURRENT shell's PATH, so a freshly-installed console
-# script isn't found until the shell is restarted. Detect that and guide the
-# user instead of leaving them with a confusing "command not found" after a
-# "Done" line.
 warn_if_not_on_path() {
+    # A freshly-installed console script may live in a bin dir that isn't on the
+    # CURRENT shell's PATH (pipx ensurepath / pip --user only edit the rc file,
+    # which takes effect in NEW shells). This is a NOTE, not a failure -- the
+    # package is installed; the shell just needs a restart.
     local dir="$1"
     case ":${PATH}:" in
-        *":${dir}:"*)
-            : # already on PATH -- nothing to do
-            ;;
-        *)
-            err "'${dir}' is not on your PATH for the current shell yet."
-            err "Restart your shell (or 'source ~/.bashrc'), then: study-notes-runner --dry-run"
-            err "Or run it directly this once: ${dir}/study-notes-runner --dry-run"
-            ;;
+        *":${dir}:"*) return 0 ;;
     esac
+    err "NOTE: '${dir}' is not on this shell's PATH yet -- open a new shell"
+    err "      (or 'source ~/.bashrc') before running 'study-notes-runner'."
 }
 
-# pip --user install, used only as a last resort if the pipx bootstrap fails.
-install_with_pip_user() {
-    "$PYTHON_BIN" -m pip install --user "$REPO_URL"
-    local user_bin
-    user_bin="$("$PYTHON_BIN" -c 'import site, os; print(os.path.join(site.getuserbase(), "bin"))')"
-    warn_if_not_on_path "$user_bin"
+# Print the path to the installed study-notes-runner executable, or return 1.
+# Checks PATH first, then the bin dirs pipx / pip --user drop scripts into.
+find_snr_exe() {
+    hash -r 2>/dev/null || true
+    local c d
+    c="$(command -v study-notes-runner 2>/dev/null || true)"
+    if [ -n "$c" ]; then printf '%s\n' "$c"; return 0; fi
+    for d in "${PIPX_BIN_DIR:-}" "$HOME/.local/bin" \
+             "$("$PYTHON_BIN" -c 'import site,os;print(os.path.join(site.getuserbase(),"bin"))' 2>/dev/null || true)"; do
+        if [ -n "$d" ] && [ -x "$d/study-notes-runner" ]; then
+            printf '%s\n' "$d/study-notes-runner"; return 0
+        fi
+    done
+    return 1
 }
 
-if command -v pipx >/dev/null 2>&1; then
-    log "Installing with pipx (recommended -- isolated from other Python projects)..."
-    pipx install --python "$PYTHON_BIN" "$REPO_URL"
-    warn_if_not_on_path "$(pipx environment --value PIPX_BIN_DIR 2>/dev/null \
-        || "$PYTHON_BIN" -c 'import os; print(os.path.expanduser("~/.local/bin"))')"
-else
-    log "pipx not found; bootstrapping it so the install stays isolated..."
-    # pipx lands in the user base bin dir, which isn't necessarily on PATH yet,
-    # so invoke it as a module ('python -m pipx') rather than the `pipx` command.
-    if "$PYTHON_BIN" -m pip install --user pipx && "$PYTHON_BIN" -m pipx ensurepath; then
-        "$PYTHON_BIN" -m pipx install --python "$PYTHON_BIN" "$REPO_URL"
-        PIPX_BIN="$("$PYTHON_BIN" -m pipx environment --value PIPX_BIN_DIR 2>/dev/null \
-            || "$PYTHON_BIN" -c 'import os; print(os.path.expanduser("~/.local/bin"))')"
-        warn_if_not_on_path "$PIPX_BIN"
-    else
-        err "Could not bootstrap pipx; falling back to a plain pip --user install."
-        install_with_pip_user
+# The real success test: the command EXISTS and RUNS. `--help` exercises the
+# whole import chain (click, rich, study-notes-automation) and exits 0 without
+# needing claude/auth -- so it catches both a missing console script (the
+# UNKNOWN-0.0.0 build) and unimportable dependencies. Exit code from pip alone
+# is NOT trusted, because that is exactly what said "Done" over a broken build.
+SNR_EXE=""
+verify_runs() {
+    local exe
+    exe="$(find_snr_exe)" || return 1
+    "$exe" --help >/dev/null 2>&1 || return 1
+    SNR_EXE="$exe"
+    return 0
+}
+
+# pip --user install with escalating retries for the failure modes seen on
+# corporate/Ubuntu machines, RE-VERIFYING after each attempt:
+#   * Ubuntu's patched pip leaks old system setuptools (e.g. 59.x) into the
+#     isolated build env, ignoring pyproject's 'requires = setuptools>=68' and
+#     producing an 'UNKNOWN 0.0.0' wheel with NO console script. Fixed by
+#     upgrading setuptools/wheel --user and building with --no-build-isolation.
+#   * PEP 668 ('externally-managed-environment') blocks --user on newer distros
+#     -> retry with --break-system-packages.
+#   * A private index (e.g. Artifactory) may not mirror every dependency
+#     -> add public PyPI as an extra index.
+pip_user_install() {
+    local pip=("$PYTHON_BIN" -m pip install --user)
+    local hard=(--no-build-isolation --extra-index-url https://pypi.org/simple)
+
+    # Make a modern build backend available for the --no-build-isolation retries.
+    "${pip[@]}" --upgrade setuptools wheel >/dev/null 2>&1 \
+        || "${pip[@]}" --break-system-packages --upgrade setuptools wheel >/dev/null 2>&1 \
+        || true
+
+    "${pip[@]}" "$REPO_URL" && verify_runs && return 0
+    err "First pip attempt produced no working command; retrying with a modern build + public PyPI..."
+    "${pip[@]}" "${hard[@]}" "$REPO_URL" && verify_runs && return 0
+    err "Retrying through PEP 668 (--break-system-packages)..."
+    "${pip[@]}" --break-system-packages "${hard[@]}" "$REPO_URL" && verify_runs && return 0
+    return 1
+}
+
+# ensure_pipx: get a usable pipx, preferring the DISTRO package (apt/dnf/pacman/
+# brew) -- it pulls in the venv/pip pieces a fresh machine lacks and sidesteps
+# PEP 668, unlike 'pip install --user pipx'. Sets PIPX_CMD on success.
+PIPX_CMD=""
+ensure_pipx() {
+    if command -v pipx >/dev/null 2>&1; then PIPX_CMD="pipx"; return 0; fi
+    log "pipx not found; trying to install it (distro package preferred)..."
+    if pkg_install pipx pipx pipx python-pipx; then
+        if command -v pipx >/dev/null 2>&1; then PIPX_CMD="pipx"; return 0; fi
+        if "$PYTHON_BIN" -m pipx --version >/dev/null 2>&1; then PIPX_CMD="$PYTHON_BIN -m pipx"; return 0; fi
+    fi
+    # Fallback: bootstrap via pip (for hosts without a distro pipx). On apt, make
+    # sure the pip + venv modules exist first -- stock Ubuntu omits both.
+    if command -v apt-get >/dev/null 2>&1; then
+        "$PYTHON_BIN" -m pip --version >/dev/null 2>&1 || sudo apt-get install -y python3-pip  || true
+        "$PYTHON_BIN" -m venv --help   >/dev/null 2>&1 || sudo apt-get install -y python3-venv || true
+    fi
+    if "$PYTHON_BIN" -m pip install --user pipx >/dev/null 2>&1 \
+       || "$PYTHON_BIN" -m pip install --user --break-system-packages pipx >/dev/null 2>&1; then
+        "$PYTHON_BIN" -m pipx --version >/dev/null 2>&1 && { PIPX_CMD="$PYTHON_BIN -m pipx"; return 0; }
+    fi
+    return 1
+}
+
+# ensure_claude: the claude CLI is MANDATORY -- study-notes-runner exits at
+# startup without it, and the app cannot self-install it on Linux/macOS (its
+# only package-manager entry is winget). Returns 1 if it still isn't runnable,
+# which the caller treats as a fatal, setup-incomplete error.
+ensure_claude() {
+    if command -v claude >/dev/null 2>&1 && claude --version >/dev/null 2>&1; then
+        log "claude CLI found: $(command -v claude)"
+        return 0
+    fi
+    log "claude CLI not found; installing it (required to run study-notes-runner)..."
+    if curl -fsSL https://claude.ai/install.sh | bash; then
+        hash -r 2>/dev/null || true
+        command -v claude >/dev/null 2>&1 && { log "claude CLI installed."; return 0; }
+        [ -x "$HOME/.local/bin/claude" ] && { warn_if_not_on_path "$HOME/.local/bin"; return 0; }
+    fi
+    if command -v npm >/dev/null 2>&1 && npm install -g @anthropic-ai/claude-code; then
+        hash -r 2>/dev/null || true
+        command -v claude >/dev/null 2>&1 && { log "claude CLI installed via npm."; return 0; }
+    fi
+    return 1
+}
+
+# --- install the package ------------------------------------------------------
+STAGE="installing study-notes-runner"
+install_ok=false
+
+# Path A: pipx (isolated build with its own modern backend -- sidesteps the
+# system-setuptools UNKNOWN-0.0.0 trap entirely).
+if ensure_pipx; then
+    log "Installing with pipx ($PIPX_CMD)..."
+    if $PIPX_CMD install --python "$PYTHON_BIN" "$REPO_URL"; then
+        $PIPX_CMD ensurepath >/dev/null 2>&1 || true
+        PIPX_BIN_DIR="$($PIPX_CMD environment --value PIPX_BIN_DIR 2>/dev/null || true)"
+        if verify_runs; then install_ok=true; fi
     fi
 fi
 
-log "Done. Verify with: study-notes-runner --dry-run"
+# Path B: pip --user with escalating retries.
+if [ "$install_ok" != true ]; then
+    log "Falling back to pip --user..."
+    if pip_user_install; then install_ok=true; fi
+fi
+
+if [ "$install_ok" != true ]; then
+    err "============================================================"
+    err "INSTALL FAILED: could not produce a working 'study-notes-runner'."
+    err "Every install path was tried; see the pip/pipx output above."
+    err "============================================================"
+    exit 1
+fi
+log "study-notes-runner installed and verified to run: $SNR_EXE"
+
+# --- install the mandatory claude CLI -----------------------------------------
+STAGE="installing the claude CLI"
+if ! ensure_claude; then
+    err "============================================================"
+    err "SETUP INCOMPLETE: the claude CLI is required but could not be installed."
+    err "study-notes-runner will not run without it. Install it manually:"
+    err "  curl -fsSL https://claude.ai/install.sh | bash"
+    err "  (or, with Node.js: npm install -g @anthropic-ai/claude-code)"
+    err "then re-run this script."
+    err "============================================================"
+    exit 1
+fi
+
+# Poppler/LibreOffice/Node are installed automatically by study-notes-runner
+# itself on the first real (non --dry-run) generation, so they are left out here.
+
+STAGE="finishing up"
+case ":${PATH}:" in
+    *":$(dirname "$SNR_EXE"):"*)
+        log "SUCCESS: setup complete. Verify with: study-notes-runner --dry-run" ;;
+    *)
+        log "SUCCESS: setup complete (open a NEW shell first so PATH updates)."
+        log "         Verify with: $SNR_EXE --dry-run" ;;
+esac

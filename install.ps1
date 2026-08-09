@@ -242,10 +242,52 @@ if (Test-Cmd 'pipx') {
 }
 
 if ($installExit -ne 0) {
-    Err "Package install failed (exit code $installExit). See the output above for the cause."
+    Err '============================================================'
+    Err "INSTALL FAILED (exit $installExit): the package did not install."
+    Err 'Setup did NOT complete -- see the output above for the cause.'
+    Err '============================================================'
     exit 1
 }
 
-Log 'Done. Open a NEW terminal (so the updated PATH takes effect), then:'
+# FAIL-LOUD verify: pip can exit 0 yet leave a broken 'UNKNOWN 0.0.0' build with
+# NO console script, so exit code alone is not trusted. Locate the command and
+# actually run it (--help exits 0 without needing claude/auth). Never print a
+# success line unless study-notes-runner really exists and runs.
+function Find-SnrExe {
+    $c = Get-Command study-notes-runner -ErrorAction SilentlyContinue
+    if ($c) { return $c.Source }
+    $dirs = @(
+        (& "$PythonBin" -m pipx environment --value PIPX_BIN_DIR 2>$null | Select-Object -Last 1),
+        (& "$PythonBin" -c "import sysconfig; print(sysconfig.get_path('scripts','nt_user'))" 2>$null | Select-Object -Last 1),
+        (Join-Path $env:USERPROFILE '.local\bin')
+    )
+    foreach ($d in $dirs) {
+        if ($d) {
+            $p = Join-Path ($d.ToString().Trim()) 'study-notes-runner.exe'
+            if (Test-Path $p) { return $p }
+        }
+    }
+    return $null
+}
+
+$snr = Find-SnrExe
+if (-not $snr) {
+    Err '============================================================'
+    Err "INSTALL FAILED: 'study-notes-runner' was not created (a broken build)."
+    Err 'Setup did NOT complete -- see the output above for the cause.'
+    Err '============================================================'
+    exit 1
+}
+& $snr --help *> $null
+if ($LASTEXITCODE -ne 0) {
+    Err '============================================================'
+    Err "INSTALL FAILED: study-notes-runner is at $snr but does not run."
+    Err 'Setup did NOT complete -- see the output above for the cause.'
+    Err '============================================================'
+    exit 1
+}
+
+Log "SUCCESS: study-notes-runner installed and verified: $snr"
+Log 'Open a NEW terminal (so the updated PATH takes effect), then:'
 Log '  claude login                 # if not already authenticated'
 Log '  study-notes-runner --dry-run # verify, then run for real with --target-dir'
