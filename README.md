@@ -9,14 +9,17 @@ Claude Code agent.
 - WSL, Linux, macOS, **or native Windows**. The underlying pipeline is
   cross-platform (its skill-sync locking uses `msvcrt` on Windows and `fcntl`
   elsewhere).
-- The `claude` CLI, **Node.js** (+ the global `docx` package, used to build
+- The `claude` CLI, **Node.js ≥18** (+ the global `docx` package, used to build
   the .docx), **LibreOffice** (`soffice`) and **Poppler** (`pdftoppm`, for the
-  diagram/PDF steps) — **the runner auto-installs all of these** via the OS
-  package manager (`winget` on Windows, `apt`/`dnf`/`brew` elsewhere) if
-  they're missing. On Windows a freshly installed tool isn't on
-  PATH until you open a new terminal, so the first run may ask you to restart
-  and re-run. The Claude *desktop app* does **not** count — it's a different
-  product and doesn't put `claude` on PATH.
+  diagram/PDF steps) — **the installer provisions all of these** up front via
+  the OS package manager (`winget` on Windows, `apt`/`dnf`/`brew` elsewhere),
+  and the runner re-checks and installs any that are still missing at run time.
+  Node must be ≥18 (the `docx` toolchain rejects older Node); on `apt` the
+  installer pulls a current LTS from NodeSource rather than the distro's stale
+  `nodejs`. On Windows a freshly installed tool isn't on PATH until you open a
+  new terminal, so the first run may ask you to restart and re-run. The Claude
+  *desktop app* does **not** count — it's a different product and doesn't put
+  `claude` on PATH.
 - Python 3.10+ and git — both needed to `pip install` this package at all
   (git to resolve the `study-notes-automation` dependency, Python 3.10 for
   language features this code and its dependency use). `install.sh`
@@ -47,7 +50,11 @@ curl -fsSL https://raw.githubusercontent.com/anoopkrgit/study-notes-runner/main/
 ```
 
 Each installer checks for git and Python 3.10+, installs either if missing, then
-installs `study-notes-runner` itself via `pipx` (preferred) or `pip --user`.
+installs `study-notes-runner` itself via `pipx` (preferred) or `pip --user`. It
+then provisions the Stage-2 generation tools (Poppler, LibreOffice, Node ≥18 +
+the global `docx` package, and a `python` shim) so the machine is fully set up
+in one pass — these steps are best-effort, and anything still missing is
+reported by `--dry-run` and installed by the runner on first use.
 
 Or, if you already have git and Python 3.10+:
 
@@ -65,6 +72,11 @@ Verify the install without doing anything real:
 ```bash
 study-notes-runner --dry-run
 ```
+
+`--dry-run` runs the environment health check (the same "doctor" pass a real run
+does) and prints what it *would* do, without calling the `claude` CLI, prompting
+for folders, or writing anything. Use it to confirm every required tool, key and
+path is in place before a real generation — anything missing is listed here.
 
 ### Upgrading / reinstalling
 

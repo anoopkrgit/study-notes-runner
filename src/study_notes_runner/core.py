@@ -105,6 +105,16 @@ def run_agent(
         return run_doctor()
 
     if dry_run:
+        # A dry run is a preflight, so it must actually TELL you what's wrong --
+        # run the same doctor pass a real run does (it only reports, never
+        # installs or prompts) so missing tools/keys/paths surface here instead
+        # of only blowing up mid-generation later. Source/target folder setup is
+        # still skipped so nothing gets prompted or written -- see paths_config.
+        ensure_study_notes_on_path()
+        _apply_log_level(verbose, quiet)
+        console.print("[bold]Pre-flight: environment health check[/bold]")
+        from src.main import run_doctor
+        run_doctor()
         console.print(
             f"[yellow]--dry-run: would run Stage 1 (mode={stage1_mode!r}, subprocess impl), "
             f"then Stage 2 (mode={stage2_mode!r}, subprocess impl) for target_dir={target_dir!r} "

@@ -1,8 +1,9 @@
 """
 setup_check.py -- pre-flight checks run before every `study-notes-runner`
 invocation: is `git` present, is the `claude` CLI installed and
-authenticated, and are the Stage-2 external tools (Poppler/LibreOffice)
-present. Anything missing is auto-installed via the OS package manager
+authenticated, and are the Stage-2 external tools (Poppler, LibreOffice,
+Node >=18 + the global `docx` package, and a `python` shim) present.
+Anything missing is auto-installed via the OS package manager
 (apt/dnf/pacman/brew/winget) where possible.
 
 The mandatory checks (git, claude CLI + auth) fail loudly (non-zero exit)
@@ -17,6 +18,7 @@ import json
 import platform
 import shutil
 import subprocess
+from pathlib import Path
 
 from rich.console import Console
 from rich.panel import Panel
@@ -245,13 +247,33 @@ def ensure_external_tools() -> None:
          "https://www.libreoffice.org/download"),
         ("node", "Node.js", _NODE_PKGS, "https://nodejs.org/en/download"),
     ]
+    # `node` counts as "present" only if it's >=18 -- a stale system Node (e.g.
+    # Ubuntu's v12) is on PATH but the docx toolchain rejects it, so treat it as
+    # a gap to fill rather than something to skip past.
+    def _present(exe: str) -> bool:
+        return _node_ok() if exe == "node" else bool(shutil.which(exe))
+
     for exe, label, pkgs, link in tools:
-        if shutil.which(exe):
+        if _present(exe):
             continue
-        console.print(f"[yellow]{label} ({exe}) not found; attempting to install it...[/yellow]")
+        if exe == "node" and shutil.which("node"):
+            console.print(f"[yellow]Node.js {_node_version() or '?'} is too old "
+                          "(the docx toolchain needs >=18); attempting to upgrade it...[/yellow]")
+        else:
+            console.print(f"[yellow]{label} ({exe}) not found; attempting to install it...[/yellow]")
         installed = _pkg_install(pkgs)
-        if shutil.which(exe):
+        if _present(exe):
             console.print(f"[green]{label} installed successfully.[/green]")
+        elif exe == "node" and shutil.which("node"):
+            # Distro nodejs packages are frequently pre-18, so the install
+            # "succeeds" yet Node is still too old. Point at a source that isn't.
+            console.print(
+                "[yellow]Node.js is still older than 18 after the install attempt "
+                "(distro packages are often stale). Upgrade it manually, e.g.\n"
+                "  curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - "
+                "&& sudo apt-get install -y nodejs\n"
+                f"or see {link}.[/yellow]"
+            )
         elif installed:
             console.print(
                 f"[yellow]{label} was installed but isn't on PATH in this terminal yet -- "
@@ -262,15 +284,77 @@ def ensure_external_tools() -> None:
                 f"[yellow]Could not auto-install {label}; a real generation will fail "
                 f"without it. Install it manually: {link}[/yellow]"
             )
+    _ensure_python_shim()
     _ensure_node_docx()
+
+
+def _node_version() -> str | None:
+    """The `node --version` string (e.g. 'v20.20.2'), or None if unavailable."""
+    node = shutil.which("node")
+    if not node:
+        return None
+    try:
+        r = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=15)
+        return r.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _node_ok() -> bool:
+    """True only if a Node >=18 is on PATH. That's the docx toolchain's floor --
+    its transitive `nanoid` dep refuses to run on Node <18 (confirmed live: a
+    v12 host failed the .docx build with an EBADENGINE error)."""
+    node = shutil.which("node")
+    if not node:
+        return False
+    try:
+        r = subprocess.run(
+            [node, "-e", "process.exit(parseInt(process.versions.node,10)>=18?0:1)"],
+            capture_output=True, timeout=15)
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _ensure_python_shim() -> None:
+    """Some of the skill's bash steps call a bare `python`; Ubuntu/WSL ships
+    only `python3`, so those steps fail with 'python: command not found'
+    (confirmed live via the doctor pass). Create the shim -- prefer the
+    distro's python-is-python3, fall back to a user-level symlink."""
+    if shutil.which("python"):
+        return
+    python3 = shutil.which("python3")
+    if not python3:
+        return  # nothing to point a shim at; the Python check upstream handles this
+    console.print("[yellow]'python' not found (only python3); adding a shim...[/yellow]")
+    if shutil.which("apt-get") and _pkg_install({"apt-get": ["python-is-python3"]}) \
+            and shutil.which("python"):
+        console.print("[green]python shim installed (python-is-python3).[/green]")
+        return
+    try:
+        bindir = Path.home() / ".local" / "bin"
+        bindir.mkdir(parents=True, exist_ok=True)
+        link = bindir / "python"
+        if not link.exists():
+            link.symlink_to(python3)
+        console.print(f"[yellow]Created {link} -> python3; make sure {bindir} is on PATH "
+                      "(open a new terminal, or 'source ~/.bashrc').[/yellow]")
+    except OSError as exc:
+        console.print(f"[yellow]Could not create a 'python' shim ({exc}); some skill steps "
+                      "call bare 'python'. Install python-is-python3 manually.[/yellow]")
 
 
 def _ensure_node_docx() -> None:
     """Ensure the global Node `docx` package is present (the .docx builder
     depends on it). No-op if npm isn't on PATH yet -- e.g. Node was just
-    installed and needs a new terminal first."""
+    installed and needs a new terminal first -- or if Node is too old to run
+    docx at all (installing it under a doomed runtime just wastes time)."""
     npm = shutil.which("npm")
     if not npm:
+        return
+    if not _node_ok():
+        console.print("[yellow]Skipping the global 'docx' install: Node >=18 is required "
+                      "and the current Node is older. Upgrade Node, then re-run.[/yellow]")
         return
     try:
         listed = subprocess.run([npm, "ls", "-g", "docx"],
@@ -278,7 +362,26 @@ def _ensure_node_docx() -> None:
         if "docx@" in listed.stdout:
             return
         console.print("[yellow]Installing the Node 'docx' package (global)...[/yellow]")
-        subprocess.run([npm, "install", "-g", "docx"], timeout=300)
+        first = subprocess.run([npm, "install", "-g", "docx"],
+                               capture_output=True, text=True, timeout=300)
+        if first.returncode == 0:
+            return
+        # The default global prefix (e.g. /usr/local) is often root-owned, so an
+        # unprivileged 'npm install -g' dies with EACCES. Retry under a user
+        # prefix so we never need sudo (confirmed live: /usr/local/lib EACCES).
+        console.print("[yellow]Global npm dir not writable; retrying 'docx' under a user "
+                      "prefix (~/.npm-global) so no sudo is needed...[/yellow]")
+        user_prefix = Path.home() / ".npm-global"
+        subprocess.run([npm, "config", "set", "prefix", str(user_prefix)],
+                       capture_output=True, timeout=60)
+        retry = subprocess.run([npm, "install", "-g", "docx"],
+                               capture_output=True, text=True, timeout=300)
+        if retry.returncode == 0:
+            console.print(f"[yellow]'docx' installed under {user_prefix}; add "
+                          f"{user_prefix / 'bin'} to PATH if it isn't already.[/yellow]")
+        else:
+            console.print("[yellow]Could not install the Node 'docx' package -- run "
+                          "'npm install -g docx' manually.[/yellow]")
     except (OSError, subprocess.SubprocessError) as exc:
         console.print(f"[yellow]Could not install the Node 'docx' package: {exc} "
                       f"-- run 'npm install -g docx' manually.[/yellow]")
