@@ -14,9 +14,11 @@ Claude Code agent.
   diagram/PDF steps) — **the installer provisions all of these** up front via
   the OS package manager (`winget` on Windows, `apt`/`dnf`/`brew` elsewhere),
   and the runner re-checks and installs any that are still missing at run time.
-  Node must be ≥18 (the `docx` toolchain rejects older Node); on `apt` the
-  installer pulls a current LTS from NodeSource rather than the distro's stale
-  `nodejs`. On Windows a freshly installed tool isn't on PATH until you open a
+  Node must be ≥18 (the `docx` toolchain rejects older Node); the installer
+  drops the official prebuilt Node tarball into `/usr/local` (which shadows any
+  stale distro `node` on PATH without removing it, and needs no package
+  manager), so this never conflicts with an existing `nodejs`/`npm` and never
+  uninstalls anything. On Windows a freshly installed tool isn't on PATH until you open a
   new terminal, so the first run may ask you to restart and re-run. The Claude
   *desktop app* does **not** count — it's a different product and doesn't put
   `claude` on PATH.

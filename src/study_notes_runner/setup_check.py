@@ -261,18 +261,17 @@ def ensure_external_tools() -> None:
                           "(the docx toolchain needs >=18); attempting to upgrade it...[/yellow]")
         else:
             console.print(f"[yellow]{label} ({exe}) not found; attempting to install it...[/yellow]")
-        installed = _pkg_install(pkgs)
+        installed = _install_node() if exe == "node" else _pkg_install(pkgs)
         if _present(exe):
             console.print(f"[green]{label} installed successfully.[/green]")
         elif exe == "node" and shutil.which("node"):
-            # Distro nodejs packages are frequently pre-18, so the install
-            # "succeeds" yet Node is still too old. Point at a source that isn't.
+            # We install Node from the official /usr/local tarball, so reaching
+            # here means BOTH that and the distro fallback failed; the old node
+            # is still on PATH. Point at the official prebuilt binaries.
             console.print(
-                "[yellow]Node.js is still older than 18 after the install attempt "
-                "(distro packages are often stale). Upgrade it manually, e.g.\n"
-                "  curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash - "
-                "&& sudo apt-get install -y nodejs\n"
-                f"or see {link}.[/yellow]"
+                "[yellow]Node.js is still older than 18 after the install attempt. "
+                f"Install a current Node from {link} (official prebuilt binaries), "
+                "then re-run.[/yellow]"
             )
         elif installed:
             console.print(
@@ -314,6 +313,54 @@ def _node_ok() -> bool:
         return r.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+# The official Node download dir for the current v20 LTS. The exact patch
+# version floats, so the concrete tarball name is read from SHASUMS256.txt
+# rather than hardcoded (Node keeps every past release, so this never 404s).
+_NODE_DIST = "https://nodejs.org/dist/latest-v20.x"
+_NODE_ARCH = {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}
+
+
+def _install_node() -> bool:
+    """Install Node >=18 in a way that satisfies three hard constraints: no
+    uninstall of anything already present, no user intervention, and Node on
+    PATH for *every* shell (so unattended/subprocess execution works too).
+
+    How: drop the official prebuilt Node tarball into /usr/local. /usr/local/bin
+    precedes /usr/bin on the default PATH, so a stale distro `node` is SHADOWED,
+    not removed (no uninstall), and /usr/local/bin is on PATH for interactive,
+    non-interactive and cron-ish shells alike (unlike nvm). Using the tarball
+    (not apt/NodeSource) also sidesteps the NodeSource-`nodejs` vs distro-`npm`
+    dpkg conflict entirely -- no package is touched.
+
+    Writing /usr/local needs root, so this uses `sudo` (already cached by the
+    time provisioning runs -- the LibreOffice/Poppler apt installs above sudo
+    too, so no new prompt). Falls back to the distro package (best-effort, may
+    be too old) only if the download itself fails. Returns True if an install
+    ran; the caller re-checks the real version via _node_ok()."""
+    arch = _NODE_ARCH.get(platform.machine().lower())
+    if arch and shutil.which("curl") and shutil.which("tar"):
+        try:
+            shas = subprocess.run(["curl", "-fsSL", f"{_NODE_DIST}/SHASUMS256.txt"],
+                                  capture_output=True, text=True, timeout=60)
+            fname = next((ln.split()[-1] for ln in shas.stdout.splitlines()
+                          if ln.strip().endswith(f"linux-{arch}.tar.gz")), "")
+            if shas.returncode == 0 and fname:
+                # Pipe download straight into a sudo tar; --strip-components=1
+                # puts bin/ lib/ etc. directly under /usr/local (-> /usr/local/
+                # bin/node, /usr/local/bin/npm). .tar.gz (not .xz) so we only
+                # depend on gzip, which is always present.
+                extract = subprocess.run(
+                    f"curl -fsSL {_NODE_DIST}/{fname} "
+                    "| sudo tar -xz -C /usr/local --strip-components=1",
+                    shell=True, timeout=600)
+                if extract.returncode == 0:
+                    return True
+        except (OSError, subprocess.SubprocessError) as exc:
+            console.print(f"[yellow]Node tarball install failed ({exc}); "
+                          "falling back to the distro package.[/yellow]")
+    return _pkg_install(_NODE_PKGS)
 
 
 def _ensure_python_shim() -> None:
@@ -366,22 +413,33 @@ def _ensure_node_docx() -> None:
                                capture_output=True, text=True, timeout=300)
         if first.returncode == 0:
             return
-        # The default global prefix (e.g. /usr/local) is often root-owned, so an
-        # unprivileged 'npm install -g' dies with EACCES. Retry under a user
-        # prefix so we never need sudo (confirmed live: /usr/local/lib EACCES).
-        console.print("[yellow]Global npm dir not writable; retrying 'docx' under a user "
-                      "prefix (~/.npm-global) so no sudo is needed...[/yellow]")
-        user_prefix = Path.home() / ".npm-global"
-        subprocess.run([npm, "config", "set", "prefix", str(user_prefix)],
-                       capture_output=True, timeout=60)
-        retry = subprocess.run([npm, "install", "-g", "docx"],
+        # Only the EACCES case is worth the user-prefix retry -- that's the
+        # default global prefix (e.g. /usr/local) being root-owned so an
+        # unprivileged 'npm install -g' can't write it (confirmed live:
+        # /usr/local/lib EACCES). Any OTHER failure (network, registry, a bad
+        # build) isn't fixed by moving the prefix, and repointing npm on those
+        # would be a surprising, unrelated global side effect -- so bail with
+        # the raw error instead.
+        if "EACCES" not in (first.stderr or ""):
+            console.print(f"[yellow]Could not install the Node 'docx' package "
+                          f"(npm exited {first.returncode}): {(first.stderr or '').strip()[:300]}\n"
+                          "Run 'npm install -g docx' manually.[/yellow]")
+            return
+        # EACCES: the global prefix (/usr/local, where the Node tarball lands) is
+        # root-owned. Retry with a NON-INTERACTIVE sudo (`-n`) rather than
+        # repointing the user's npm prefix -- during provisioning sudo creds are
+        # already cached (the Node install just used sudo), so this is silent and
+        # leaves npm's config untouched. The GLOBAL docx is only cosmetic: the
+        # Stage-2 build installs docx per-chapter into a user-owned workspace, so
+        # execution never depends on it -- hence no prompt and no hard failure.
+        console.print("[yellow]Global npm dir is root-owned (EACCES); retrying 'docx' "
+                      "with sudo -n...[/yellow]")
+        retry = subprocess.run(["sudo", "-n", "npm", "install", "-g", "docx"],
                                capture_output=True, text=True, timeout=300)
-        if retry.returncode == 0:
-            console.print(f"[yellow]'docx' installed under {user_prefix}; add "
-                          f"{user_prefix / 'bin'} to PATH if it isn't already.[/yellow]")
-        else:
-            console.print("[yellow]Could not install the Node 'docx' package -- run "
-                          "'npm install -g docx' manually.[/yellow]")
+        if retry.returncode != 0:
+            console.print("[yellow]Skipped the GLOBAL 'docx' install (cosmetic only -- the "
+                          "build installs docx per-chapter). To clear the doctor warning "
+                          "later: sudo npm install -g docx[/yellow]")
     except (OSError, subprocess.SubprocessError) as exc:
         console.print(f"[yellow]Could not install the Node 'docx' package: {exc} "
                       f"-- run 'npm install -g docx' manually.[/yellow]")

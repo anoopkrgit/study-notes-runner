@@ -36,6 +36,10 @@ STAGE_MODE_CHOICES = ["off", "no-llm", "llm-token-saver", "llm-full"]
               help="Run environment health check diagnostics and exit, WITHOUT running the "
                    "pipeline (ignores every other flag). Not required before a normal run -- "
                    "every real run does this same check automatically first.")
+@click.option("--provision", is_flag=True, default=False, hidden=True,
+              help="Install the Stage-2 generation tools (Poppler/LibreOffice/Node>=18/docx/"
+                   "python shim) and exit. install.sh calls this so provisioning lives in ONE "
+                   "place; not needed by hand -- a real run installs these too.")
 @click.option("--dry-run", is_flag=True, default=False, help="Print what would happen without calling the claude CLI.")
 @click.option("--verbose", is_flag=True, default=False, help="Enable verbose logging.")
 @click.option("--quiet", is_flag=True, default=False, help="Suppress INFO logs; show only warnings and errors.")
@@ -51,6 +55,7 @@ def main(
     stage1_mode: str,
     stage2_mode: str,
     doctor: bool,
+    provision: bool,
     dry_run: bool,
     verbose: bool,
     quiet: bool,
@@ -60,6 +65,12 @@ def main(
     """Set up and run the study-notes Claude Code agent."""
     if not setup_check.ensure_git_installed():
         sys.exit(1)
+
+    if provision:
+        # Just install the Stage-2 tools and exit -- the installer's single entry
+        # into the same provisioning code a real run uses (no bash duplicate).
+        setup_check.ensure_external_tools()
+        sys.exit(0)
 
     if doctor:
         sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, doctor, verbose, quiet, reconfigure, reset_state))
