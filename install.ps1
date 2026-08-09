@@ -211,14 +211,33 @@ if (Test-Cmd 'pipx') {
     $installExit = $LASTEXITCODE
     if ($installExit -eq 0) { pipx ensurepath | Out-Host }
 } else {
-    Log 'pipx not found; installing with pip --user instead.'
-    & "$PythonBin" -m pip install --user $RepoUrl
+    Log 'pipx not found; bootstrapping it so the install stays isolated...'
+    # Invoke pipx as a module (python -m pipx), not the `pipx` command: it was
+    # just installed into the user Scripts dir, which isn't on this session's
+    # PATH yet.
+    & "$PythonBin" -m pip install --user pipx | Out-Host
     $installExit = $LASTEXITCODE
     if ($installExit -eq 0) {
-        # pip --user drops study-notes-runner.exe in the user Scripts dir, which
-        # isn't on PATH by default -- add it so the command is callable.
-        $scripts = (& "$PythonBin" -c "import sysconfig; print(sysconfig.get_path('scripts','nt_user'))" 2>$null | Select-Object -Last 1)
-        if ($scripts) { Add-ToUserPath $scripts.Trim() }
+        & "$PythonBin" -m pipx install --python "$PythonBin" $RepoUrl | Out-Host
+        $installExit = $LASTEXITCODE
+    }
+    if ($installExit -eq 0) {
+        & "$PythonBin" -m pipx ensurepath | Out-Host
+        # pipx installs console scripts into its bin dir (~\.local\bin by default
+        # on Windows); add it so the command is callable in this session too.
+        $pipxBin = (& "$PythonBin" -m pipx environment --value PIPX_BIN_DIR 2>$null | Select-Object -Last 1)
+        if (-not $pipxBin) { $pipxBin = (Join-Path $env:USERPROFILE '.local\bin') }
+        Add-ToUserPath $pipxBin.Trim()
+    } else {
+        Err 'Could not bootstrap pipx; falling back to a plain pip --user install.'
+        & "$PythonBin" -m pip install --user $RepoUrl
+        $installExit = $LASTEXITCODE
+        if ($installExit -eq 0) {
+            # pip --user drops study-notes-runner.exe in the user Scripts dir,
+            # which isn't on PATH by default -- add it so the command is callable.
+            $scripts = (& "$PythonBin" -c "import sysconfig; print(sysconfig.get_path('scripts','nt_user'))" 2>$null | Select-Object -Last 1)
+            if ($scripts) { Add-ToUserPath $scripts.Trim() }
+        }
     }
 }
 
