@@ -6,17 +6,15 @@ whole reason to exist is that one implementation (billed against a Claude
 subscription via the `claude` CLI, no metered API key needed).
 
 --stage1-mode/--stage2-mode ({off,no-llm,llm-token-saver,llm-full}) and
---doctor/--verbose/--quiet are wired straight through to
-study-notes-automation's own src/main.py functions (resolve_stage_mode,
-run_doctor) rather than reimplemented here, matching its exact semantics --
-see src/main.py's build_parser() docstring in that repo for the full
-mode-flag design rationale.
+--verbose/--quiet are wired straight through to study-notes-automation's own
+src/main.py functions (resolve_stage_mode, run_doctor) rather than
+reimplemented here, matching its exact semantics -- see src/main.py's
+build_parser() docstring in that repo for the full mode-flag design rationale.
 
-Every REAL run (not --dry-run, not --doctor) also runs run_doctor() itself
-automatically as a pre-flight, before Stage 1/2 -- a new user shouldn't
-need to know --doctor exists or run it as a separate command before their
-first real invocation. --doctor still exists for diagnostics WITHOUT
-running the pipeline (e.g. troubleshooting without spending anything).
+Both a --dry-run and a REAL run run run_doctor() automatically as a pre-flight
+(a health report; never blocks), before printing the plan / running Stage 1-2 --
+so there's no separate "diagnostics" command to know about: --dry-run IS the
+safe, no-token way to check the environment and preview what a real run does.
 
 Before any of that, paths_config.ensure_source_target_paths() resolves
 TRANSCRIPT_SRC/COLLECTED_SRC/TARGET_ROOT -- see that module's docstring for
@@ -87,24 +85,22 @@ def run_agent(
     dry_run: bool,
     stage1_mode: str,
     stage2_mode: str,
-    doctor: bool,
     verbose: bool,
     quiet: bool,
     reconfigure: bool,
     reset_state: bool = False,
 ) -> int:
-    if doctor:
-        # Ignores every other flag, matching main.py -- a diagnostic pass,
-        # not a pipeline run, so --dry-run doesn't apply to it either. Paths
-        # still need resolving first, though, since run_doctor() reports
-        # DEFAULT_TRANSCRIPT_SRC/DEFAULT_COLLECTED_SRC/DEFAULT_TARGET_ROOT.
-        paths_config.ensure_source_target_paths(reconfigure=reconfigure)
+    if dry_run:
+        # A dry run is a preflight, so it must actually TELL you what's wrong --
+        # run the same doctor pass a real run does (it only reports, never
+        # installs or prompts) so missing tools/keys/paths surface here instead
+        # of only blowing up mid-generation later. Source/target folder setup is
+        # still skipped so nothing gets prompted or written -- see paths_config.
         ensure_study_notes_on_path()
         _apply_log_level(verbose, quiet)
+        console.print("[bold]Pre-flight: environment health check[/bold]")
         from src.main import run_doctor
-        return run_doctor()
-
-    if dry_run:
+        run_doctor()
         console.print(
             f"[yellow]--dry-run: would run Stage 1 (mode={stage1_mode!r}, subprocess impl), "
             f"then Stage 2 (mode={stage2_mode!r}, subprocess impl) for target_dir={target_dir!r} "
@@ -132,12 +128,10 @@ def run_agent(
     if reset_state:
         _reset_assembler_state(config)
 
-    # Every real run gets a doctor pre-flight automatically -- not gated
-    # behind --doctor -- so a new user never has to know that flag exists
-    # or run it as a separate step before their first real invocation.
-    # run_doctor() is purely informational (always returns EXIT_OK, never
-    # blocks); --doctor still exists for anyone who wants diagnostics
-    # WITHOUT also running the pipeline.
+    # Every real run gets a doctor pre-flight automatically so a new user
+    # never has to run diagnostics as a separate step before their first real
+    # invocation. run_doctor() is purely informational (always returns
+    # EXIT_OK, never blocks); --dry-run runs the same pass without spending.
     console.print("[bold]Pre-flight: environment health check[/bold]")
     run_doctor()
 

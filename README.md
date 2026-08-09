@@ -9,14 +9,19 @@ Claude Code agent.
 - WSL, Linux, macOS, **or native Windows**. The underlying pipeline is
   cross-platform (its skill-sync locking uses `msvcrt` on Windows and `fcntl`
   elsewhere).
-- The `claude` CLI, **Node.js** (+ the global `docx` package, used to build
+- The `claude` CLI, **Node.js ≥18** (+ the global `docx` package, used to build
   the .docx), **LibreOffice** (`soffice`) and **Poppler** (`pdftoppm`, for the
-  diagram/PDF steps) — **the runner auto-installs all of these** via the OS
-  package manager (`winget` on Windows, `apt`/`dnf`/`brew` elsewhere) if
-  they're missing. On Windows a freshly installed tool isn't on
-  PATH until you open a new terminal, so the first run may ask you to restart
-  and re-run. The Claude *desktop app* does **not** count — it's a different
-  product and doesn't put `claude` on PATH.
+  diagram/PDF steps) — **the installer provisions all of these** up front via
+  the OS package manager (`winget` on Windows, `apt`/`dnf`/`brew` elsewhere),
+  and the runner re-checks and installs any that are still missing at run time.
+  Node must be ≥18 (the `docx` toolchain rejects older Node); the installer
+  drops the official prebuilt Node tarball into `/usr/local` (which shadows any
+  stale distro `node` on PATH without removing it, and needs no package
+  manager), so this never conflicts with an existing `nodejs`/`npm` and never
+  uninstalls anything. On Windows a freshly installed tool isn't on PATH until you open a
+  new terminal, so the first run may ask you to restart and re-run. The Claude
+  *desktop app* does **not** count — it's a different product and doesn't put
+  `claude` on PATH.
 - Python 3.10+ and git — both needed to `pip install` this package at all
   (git to resolve the `study-notes-automation` dependency, Python 3.10 for
   language features this code and its dependency use). `install.sh`
@@ -47,7 +52,11 @@ curl -fsSL https://raw.githubusercontent.com/anoopkrgit/study-notes-runner/main/
 ```
 
 Each installer checks for git and Python 3.10+, installs either if missing, then
-installs `study-notes-runner` itself via `pipx` (preferred) or `pip --user`.
+installs `study-notes-runner` itself via `pipx` (preferred) or `pip --user`. It
+then provisions the Stage-2 generation tools (Poppler, LibreOffice, Node ≥18 +
+the global `docx` package, and a `python` shim) so the machine is fully set up
+in one pass — these steps are best-effort, and anything still missing is
+reported by `--dry-run` and installed by the runner on first use.
 
 Or, if you already have git and Python 3.10+:
 
@@ -65,6 +74,13 @@ Verify the install without doing anything real:
 ```bash
 study-notes-runner --dry-run
 ```
+
+`--dry-run` is the full, no-cost preflight: it runs the environment health
+check and prints what a real run *would* do (which stages/chapters), without
+producing notes or spending tokens. It checks `claude` login **last** — the one
+setup step it leaves for the real run — so if you skip or cancel that, it still
+confirms everything else is ready. Use it to verify every required tool, key and
+path before a real generation.
 
 ### Upgrading / reinstalling
 
@@ -99,16 +115,15 @@ know). Run with `--reconfigure` any time to change them. Setting the
 takes precedence over both the prompt and the saved file — useful for CI or
 a scheduler.
 
-Every real run also runs an environment health check automatically first
-(the same thing `--doctor` shows) — no separate step needed.
+Every real run also runs an environment health check automatically first —
+the same one `--dry-run` shows — so there's no separate diagnostics step.
 
 ## Usage
 
 ```bash
 study-notes-runner                                  # real run, both stages, full cost (the default)
 study-notes-runner --target-dir "path/to/chapter"    # Stage 2 only, one specific chapter
-study-notes-runner --dry-run                         # print the plan, touch nothing
-study-notes-runner --doctor                          # environment health check ONLY, then exit
+study-notes-runner --dry-run                         # health check + plan, no tokens (checks login last)
 study-notes-runner --reconfigure                     # re-prompt for source/output folders
 study-notes-runner --reset-state                     # re-evaluate every file (clears Stage 1's processed-files record)
 ```
@@ -131,5 +146,5 @@ runs the `subprocess` (claude CLI) implementation; see CLAUDE.md.
 
 On first run, if the `claude` CLI is missing, you'll get OS-specific install
 instructions. If it's installed but not logged in, you'll be prompted to run
-`claude login`. `--doctor` is the exception — it doesn't call the `claude`
-CLI itself, so it still runs even if those checks would otherwise fail.
+`claude login` — up front on a real run, or as the last step on a `--dry-run`
+(where skipping it is fine and leaves everything else verified).
