@@ -39,6 +39,8 @@ from pathlib import Path
 import click
 from rich.console import Console
 
+from . import platform_config
+
 console = Console()
 
 
@@ -62,6 +64,38 @@ _FIELDS = (
     ("COLLECTED_SRC", "Folder with other collected reference/study materials"),
     ("TARGET_ROOT", "Folder where generated chapter notes should be written"),
 )
+
+# Run settings saved alongside the paths. Unlike _FIELDS, a missing entry is
+# NOT a reason to re-prompt (configs saved before these existed keep working):
+# it just takes its default. PLATFORM's default is computed (where we run now).
+_SETTINGS = (
+    ("PLATFORM", "Run the pipeline natively on 'windows' or inside 'wsl'", None),
+    ("WSL_USER", "WSL user to run as when PLATFORM=wsl (blank = WSL's default user)", ""),
+    ("WSL_RUNNER", "Command that starts study-notes-runner inside WSL", "study-notes-runner"),
+    ("CLAUDE_MODEL", "Claude model for note generation (uses your subscription)", "claude-opus-5-5"),
+)
+
+
+def _setting_default(var: str) -> str:
+    if var == "PLATFORM":
+        return platform_config.default_platform()
+    return next(d for v, _, d in _SETTINGS if v == var)
+
+
+def resolve_settings(saved: dict, platform_override: str = None) -> dict:
+    """Saved run settings with defaults filled in; --platform wins for this run."""
+    out = {var: saved.get(var, _setting_default(var)) for var, _, _ in _SETTINGS}
+    if platform_override:
+        out["PLATFORM"] = platform_override
+    if out["PLATFORM"] not in platform_config.PLATFORM_CHOICES:
+        raise click.UsageError(f"PLATFORM must be one of {platform_config.PLATFORM_CHOICES}, "
+                               f"got {out['PLATFORM']!r} (from {CONFIG_FILE})")
+    return out
+
+
+def load_settings(platform_override: str = None) -> dict:
+    """Run settings without prompting or writing anything (safe for --dry-run)."""
+    return resolve_settings(_load_saved(), platform_override)
 
 
 def _load_saved() -> dict:
@@ -94,6 +128,11 @@ def _prompt_for_paths(defaults: dict) -> dict:
         # Path() treat it as relative and resolve it against the CWD (e.g.
         # C:\Windows\System32\"G:\..."). Strip surrounding whitespace/quotes.
         raw = raw.strip().strip('"').strip("'").strip()
+        # Accept either form (G:\... or /mnt/g/...) and store this OS's form.
+        try:
+            raw = platform_config.to_native_path(raw)
+        except ValueError as exc:
+            raise click.UsageError(str(exc))
         path = Path(raw).expanduser().resolve()
         if var == "TARGET_ROOT" and not path.exists():
             if click.confirm(f"  {path} doesn't exist yet -- create it?", default=True):
@@ -101,30 +140,57 @@ def _prompt_for_paths(defaults: dict) -> dict:
         elif not path.exists():
             console.print(f"  [yellow]Warning: {path} doesn't exist -- double-check this path.[/yellow]")
         values[var] = str(path)
+    for var, description, _ in _SETTINGS:
+        default = defaults.get(var, _setting_default(var))
+        if var == "PLATFORM":
+            values[var] = click.prompt(description, default=default,
+                                       type=click.Choice(platform_config.PLATFORM_CHOICES))
+        else:
+            values[var] = click.prompt(description, default=default, show_default=True).strip()
     return values
 
 
-def ensure_source_target_paths(reconfigure: bool = False) -> None:
+def _export(var: str, value: str) -> None:
+    """Export a folder path in the form native to this OS."""
+    try:
+        os.environ[var] = platform_config.to_native_path(value)
+    except ValueError as exc:
+        raise click.UsageError(f"{var}: {exc}")
+
+
+def ensure_source_target_paths(reconfigure: bool = False, platform_override: str = None) -> dict:
+    """Resolve and export the folder paths (and CLAUDE_MODEL); return the run
+    settings (see _SETTINGS)."""
     env_vars = [var for var, _ in _FIELDS]
 
     if all(os.environ.get(var) for var in env_vars):
         # Explicit env vars always win, even under --reconfigure -- that flag
         # is for updating the SAVED config, not overriding a deliberate
-        # per-invocation env var (e.g. from CI or a scheduler).
+        # per-invocation env var (e.g. from CI or a scheduler, or the Windows
+        # side of a --platform wsl run handing its paths across).
         console.print("[dim]Using TRANSCRIPT_SRC/COLLECTED_SRC/TARGET_ROOT from the environment.[/dim]")
-        return
-
-    saved = _load_saved()
-    if reconfigure or not all(var in saved for var in env_vars):
-        saved = _prompt_for_paths(saved)
-        _save(saved)
-        console.print(f"[green]Saved to {CONFIG_FILE}. Re-run with --reconfigure to change these later.[/green]")
+        for var in env_vars:
+            _export(var, os.environ[var])
+        settings = load_settings(platform_override)
     else:
-        console.print(
-            f"[dim]Using saved source/target folders from {CONFIG_FILE} (--reconfigure to change):[/dim]"
-        )
+        saved = _load_saved()
+        if reconfigure or not all(var in saved for var in env_vars):
+            saved = _prompt_for_paths(saved)
+            _save(saved)
+            console.print(f"[green]Saved to {CONFIG_FILE}. Re-run with --reconfigure to change these later.[/green]")
+        else:
+            console.print(
+                f"[dim]Using saved settings from {CONFIG_FILE} (--reconfigure to change):[/dim]"
+            )
+            for var, _ in _FIELDS:
+                console.print(f"[dim]  {var} = {saved[var]}[/dim]")
         for var, _ in _FIELDS:
-            console.print(f"[dim]  {var} = {saved[var]}[/dim]")
+            _export(var, saved[var])
+        settings = resolve_settings(saved, platform_override)
 
-    for var, _ in _FIELDS:
-        os.environ[var] = saved[var]
+    # The model setting reaches study-notes-automation's config/settings.py as
+    # CLAUDE_MODEL; an explicitly set environment variable still wins.
+    os.environ.setdefault("CLAUDE_MODEL", settings["CLAUDE_MODEL"])
+    console.print(f"[dim]  PLATFORM = {settings['PLATFORM']}, "
+                  f"CLAUDE_MODEL = {os.environ['CLAUDE_MODEL']}[/dim]")
+    return settings

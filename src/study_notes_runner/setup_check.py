@@ -232,6 +232,30 @@ def ensure_claude_installed() -> bool:
     return False
 
 
+def word_available() -> bool:
+    """True if Microsoft Word is installed and scriptable over COM -- natively
+    on Windows, or on the Windows host from inside WSL via powershell.exe.
+    Same check as study-notes-automation's func_tools_and_utils.word_available()
+    (not imported: this runs before that package is put on sys.path)."""
+    from .platform_config import is_wsl
+    if platform.system() == "Windows":
+        ps = shutil.which("powershell.exe") or shutil.which("powershell")
+    elif is_wsl():
+        ps = shutil.which("powershell.exe")
+    else:
+        return False
+    if not ps:
+        return False
+    try:
+        r = subprocess.run(
+            [ps, "-NoProfile", "-NonInteractive", "-Command",
+             "if ([type]::GetTypeFromProgID('Word.Application')) { 'yes' } else { 'no' }"],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0 and r.stdout.strip().endswith("yes")
+
+
 def ensure_external_tools() -> None:
     """Best-effort: ensure the Stage-2 external tools are on PATH,
     auto-installing any that are missing -- `pdftoppm` (Poppler) and `soffice`
@@ -247,6 +271,13 @@ def ensure_external_tools() -> None:
          "https://www.libreoffice.org/download"),
         ("node", "Node.js", _NODE_PKGS, "https://nodejs.org/en/download"),
     ]
+    # The skill's layout-QA PDF is made by Microsoft Word when it is installed
+    # (tools/docx2pdf.py); LibreOffice is only the fallback, so don't install it
+    # on a machine that has Word.
+    if not shutil.which("soffice") and word_available():
+        console.print("[green]Microsoft Word found -- used for PDF rendering; "
+                      "LibreOffice not needed.[/green]")
+        tools = [t for t in tools if t[0] != "soffice"]
     # `node` counts as "present" only if it's >=18 -- a stale system Node (e.g.
     # Ubuntu's v12) is on PATH but the docx toolchain rejects it, so treat it as
     # a gap to fill rather than something to skip past.

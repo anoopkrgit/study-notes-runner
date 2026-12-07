@@ -12,12 +12,13 @@ everything else is ready. A real run gates on login up front instead, since it
 must be authenticated before it can spend.
 """
 
+import os
 import sys
 
 import click
 from rich.console import Console
 
-from . import setup_check, core
+from . import setup_check, core, paths_config, platform_config
 
 console = Console()
 
@@ -26,6 +27,11 @@ STAGE_MODE_CHOICES = ["off", "no-llm", "llm-token-saver", "llm-full"]
 
 @click.command()
 @click.option("--target-dir", default=None, help="Chapter folder to generate notes for.")
+@click.option("--platform", "platform_opt", type=click.Choice(platform_config.PLATFORM_CHOICES),
+              default=None,
+              help="Where the pipeline runs for THIS invocation: 'windows' (natively) or 'wsl' "
+                   "(re-launched inside WSL, paths translated). Overrides the saved PLATFORM "
+                   "setting; --reconfigure changes the saved one.")
 @click.option("--stage1-mode", type=click.Choice(STAGE_MODE_CHOICES), default="llm-full",
               help="Stage 1 (assemble/route files): 'off' don't run, 'no-llm' deterministic "
                    "filename routing only (zero LLM calls), 'llm-token-saver' cheap "
@@ -54,6 +60,7 @@ STAGE_MODE_CHOICES = ["off", "no-llm", "llm-token-saver", "llm-full"]
                    "progress. Useful after switching --stage1-mode (e.g. llm-full -> no-llm).")
 def main(
     target_dir: str | None,
+    platform_opt: str | None,
     stage1_mode: str,
     stage2_mode: str,
     provision: bool,
@@ -64,6 +71,28 @@ def main(
     reset_state: bool,
 ) -> None:
     """Set up and run the study-notes Claude Code agent."""
+    # Resolve the platform first: with PLATFORM=wsl on Windows, everything
+    # below (tool checks, login, the run) belongs to the WSL side instead.
+    # A real run resolves the folder paths here too (prompting on first run),
+    # so they can be handed across already translated.
+    if dry_run or provision:
+        settings = paths_config.load_settings(platform_opt)
+    else:
+        settings = paths_config.ensure_source_target_paths(reconfigure, platform_opt)
+    here = platform_config.current_platform()
+    if settings["PLATFORM"] == "wsl" and here == "windows":
+        sys.exit(_run_via_wsl(settings, target_dir, stage1_mode, stage2_mode, provision,
+                              dry_run, verbose, quiet, reset_state))
+    if settings["PLATFORM"] == "windows" and here != "windows":
+        console.print("[bold red]PLATFORM is 'windows' but this is not native Windows. Run "
+                      "study-notes-runner from Windows, or pass --platform wsl.[/bold red]")
+        sys.exit(1)
+    if target_dir:
+        try:
+            target_dir = platform_config.to_native_path(target_dir)
+        except ValueError as exc:
+            raise click.UsageError(f"--target-dir: {exc}")
+
     if not setup_check.ensure_git_installed():
         sys.exit(1)
 
@@ -94,6 +123,31 @@ def main(
     if not _ensure_authenticated():
         sys.exit(1)
     sys.exit(core.run_agent(target_dir, dry_run, stage1_mode, stage2_mode, verbose, quiet, reconfigure, reset_state))
+
+
+def _run_via_wsl(settings: dict, target_dir, stage1_mode, stage2_mode, provision,
+                 dry_run, verbose, quiet, reset_state) -> int:
+    """Re-run this same command inside WSL with every path translated to its
+    /mnt/<drive>/... form. --reconfigure is not forwarded: the saved settings
+    live on this (Windows) side and were already applied."""
+    args = ["--platform", "wsl", "--stage1-mode", stage1_mode, "--stage2-mode", stage2_mode]
+    if target_dir:
+        args += ["--target-dir", platform_config.to_wsl_path(target_dir)]
+    for flag, on in (("--provision", provision), ("--dry-run", dry_run), ("--verbose", verbose),
+                     ("--quiet", quiet), ("--reset-state", reset_state)):
+        if on:
+            args.append(flag)
+    env_vars = {"CLAUDE_MODEL": os.environ.get("CLAUDE_MODEL", settings["CLAUDE_MODEL"])}
+    for var in ("TRANSCRIPT_SRC", "COLLECTED_SRC", "TARGET_ROOT"):
+        if os.environ.get(var):
+            env_vars[var] = platform_config.to_wsl_path(os.environ[var])
+    who = settings["WSL_USER"] or "the default WSL user"
+    console.print(f"[bold]PLATFORM=wsl: running `{settings['WSL_RUNNER']}` inside WSL as {who}[/bold]")
+    try:
+        return platform_config.run_in_wsl(args, env_vars, settings["WSL_USER"], settings["WSL_RUNNER"])
+    except RuntimeError as exc:
+        console.print(f"[bold red]{exc}[/bold red]")
+        return 1
 
 
 def _ensure_authenticated() -> bool:
